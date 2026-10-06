@@ -71,6 +71,22 @@ PLAYER context where dialogue handlers run.
 The report header also states the NPC's *Autocalculate* flag, so you can see
 whether their stats were ever set by auto-calc in the first place.
 
+## Player events
+
+`scripts/follower-utils/player-events.lua` detects out-of-play time passage,
+which OpenMW has no Lua event for, and is already wired into `player.lua`:
+
+```lua
+local events = require('scripts.follower-utils.player-events')
+events.on('timePassed', function(hours) ... end)  -- wait / rest / travel time
+```
+
+Detection: waiting advances game time 1h per 1/60s and exterior travel
+fast-forwards whole hours, so a >30-game-minute jump between frames means time
+passed out-of-play. The total (wait + rest + travel) is reported once when
+normal time flow resumes; detection is a single `core.getGameTime()` compare
+per frame.
+
 ## Localization
 
 All user-visible strings live in `l10n/FollowerUtils/en.yaml` (ICU

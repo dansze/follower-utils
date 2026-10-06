@@ -15,6 +15,7 @@ local types = require('openmw.types')
 local ui = require('openmw.ui')
 local selfObj = require('openmw.self')
 local autocalc = require('scripts.follower-utils.autocalc')
+local playerEvents = require('scripts.follower-utils.player-events')
 
 local TOPIC_ID = 'Follower Stats'
 local REPORT_INFO_ID = 'FollowerStatsInfo'
@@ -182,10 +183,15 @@ local function buildReport(actor)
     return table.concat(lines, '\n')
 end
 
+-- Merge the player-events handler (timePassed; subscribe via
+-- playerEvents.on('timePassed', fn)) into our engine table.
+local engineHandlers = { onLoad = ensureTopic }
+for k, v in pairs(playerEvents.engineHandlers) do
+    engineHandlers[k] = v
+end
+
 return {
-    engineHandlers = {
-        onLoad = ensureTopic,
-    },
+    engineHandlers = engineHandlers,
     eventHandlers = {
         DialogueResponse = function(e)
             -- Re-add lazily: cheap + idempotent, covers a missed onLoad.
