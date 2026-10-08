@@ -16,9 +16,15 @@ local ui = require('openmw.ui')
 local selfObj = require('openmw.self')
 local autocalc = require('scripts.follower-utils.autocalc')
 local playerEvents = require('scripts.follower-utils.player-events')
+local teach = require('scripts.follower-utils.teach')
+local levelup = require('scripts.follower-utils.levelup')
+local downtime = require('scripts.follower-utils.downtime')
 
 local TOPIC_ID = 'Follower Stats'
 local REPORT_INFO_ID = 'FollowerStatsInfo'
+local INSPECT_INFO_ID = 'FollowerUtilsInspect'
+local TEACH_INFO_ID = 'FollowerUtilsTeach'
+local TRAIN_INFO_ID = 'FollowerUtilsTrain'
 
 -- Vanilla's 27 skills: governing attribute + specialization (Morrowind.esm SKIL records).
 -- Vanilla is fixed; mod-added skills simply won't be reported.
@@ -156,7 +162,7 @@ local function buildReport(actor)
         level = data.level,
         race = raceRec and raceRec.name or rec.race,
         class = classRec and classRec.name or rec.class,
-        autocalc = rec.isAutocalc and 1 or 0,
+        autocalc = rec.isAutocalc and 'yes' or 'no',
     }))
 
     table.insert(lines, t('report_attributes'))
@@ -183,8 +189,91 @@ local function buildReport(actor)
     return table.concat(lines, '\n')
 end
 
--- Merge the player-events handler (timePassed; subscribe via
--- playerEvents.on('timePassed', fn)) into our engine table.
+--- Coerce a record id (string or RefId userdata) to lowercase text.
+local function rid(x)
+    return x and tostring(x):lower() or nil
+end
+
+-- Power-type spell index for birthsign derivation: { [spellId] = name }.
+-- NpcRecord has no birthsign field, so the sign is derived by matching the
+-- NPC's spellbook against all Power spells. Vanilla has exactly 12 powers
+-- (the 12 signs); if a mod adds non-sign powers, every match is listed.
+local powerIndex
+local function getPowerIndex()
+    if not powerIndex then
+        powerIndex = {}
+        for _, spell in ipairs(core.magic.spells.records) do
+            if spell.type == core.magic.SPELL_TYPE.Power then
+                powerIndex[rid(spell.id)] = spell.name
+            end
+        end
+    end
+    return powerIndex
+end
+
+local function deriveBirthsign(actor)
+    local powers = getPowerIndex()
+    local names = {}
+    for _, spell in ipairs(types.Actor.spells(actor)) do
+        local name = powers[rid(spell.id)]
+        if name then names[#names + 1] = name end
+    end
+    return #names > 0 and table.concat(names, ', ') or nil
+end
+
+local function factionLine(actor)
+    local parts = {}
+    for _, factionId in ipairs(types.NPC.getFactions(actor)) do
+        local rank = types.NPC.getFactionRank(actor, factionId)
+        local facRec = core.factions.record(factionId)
+        local name = facRec and facRec.name or factionId
+        if rank > 0 then
+            local rankName = facRec and facRec.ranks[rank] and facRec.ranks[rank].name
+            parts[#parts + 1] = rankName and (name .. ' (' .. rankName .. ')') or name
+        else
+            parts[#parts + 1] = name
+        end
+    end
+    return #parts > 0 and table.concat(parts, ', ') or nil
+end
+
+-- Plain current-values report: level, class, birthsign, factions, attributes,
+-- skills (the "tell me about yourself" topic).
+local function buildInspect(actor)
+    local rec = types.NPC.record(actor)
+    if not rec then return nil end
+    local data = buildData(actor)
+    local classRec = types.NPC.classes.record(rec.class)
+
+    local lines = { t('inspect_header', {
+        name = rec.name or rec.id,
+        level = data and data.level or '?',
+        class = classRec and classRec.name or rec.class,
+    }) }
+    local sign = deriveBirthsign(actor)
+    table.insert(lines, sign and t('inspect_birthsign', { sign = sign }) or t('inspect_no_birthsign'))
+    local faction = factionLine(actor)
+    table.insert(lines, faction and t('inspect_faction', { faction = faction }) or t('inspect_no_faction'))
+
+    table.insert(lines, t('report_attributes'))
+    for _, id in ipairs(ATTR_IDS) do
+        local v = actualAttr(actor, id)
+        if v then table.insert(lines, t('stat_line', { name = t('stat_name_' .. id), value = v })) end
+    end
+    table.insert(lines, t('report_skills'))
+    for _, skill in ipairs(SKILLS) do
+        local v = actualSkill(actor, skill.id)
+        if v then table.insert(lines, t('stat_line', { name = t('stat_name_' .. skill.id:lower()), value = v })) end
+    end
+    return table.concat(lines, '\n')
+end
+
+-- Downtime behaviors run when out-of-play time passes (wait/rest/travel).
+playerEvents.on('timePassed', function(hours)
+    downtime.onTimePassed(hours)
+end)
+
+-- Merge the player-events handler (timePassed) into our engine table.
 local engineHandlers = { onLoad = ensureTopic }
 for k, v in pairs(playerEvents.engineHandlers) do
     engineHandlers[k] = v
@@ -196,12 +285,32 @@ return {
         DialogueResponse = function(e)
             -- Re-add lazily: cheap + idempotent, covers a missed onLoad.
             ensureTopic()
-            if e.type == 'topic' and e.recordId == TOPIC_ID and e.infoId == REPORT_INFO_ID then
-                local report = buildReport(e.actor)
-                if report then
-                    ui.showMessage(report, { showInDialogue = true })
-                end
+            if e.type ~= 'topic' then return end
+            local report
+            if e.infoId == REPORT_INFO_ID and e.recordId == TOPIC_ID then
+                report = buildReport(e.actor)
+            elseif e.infoId == INSPECT_INFO_ID then
+                report = buildInspect(e.actor)
+            elseif e.infoId == TEACH_INFO_ID then
+                teach.open(e.actor)
+                return
+            elseif e.infoId == TRAIN_INFO_ID then
+                levelup.open(e.actor)
+                return
+            end
+            if report then
+                ui.showMessage(report, { showInDialogue = true })
             end
         end,
+        -- Player-visible messages from global.lua (see notifyPlayer there):
+        -- either preformatted text or an l10n key + args.
+        FollowerUtilsMessage = function(e)
+            if e.key then
+                ui.showMessage(t(e.key, e.args), e.opts)
+            else
+                ui.showMessage(e.text, e.opts)
+            end
+        end,
+
     },
 }

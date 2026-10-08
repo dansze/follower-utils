@@ -1,0 +1,104 @@
+-- repair-apply.lua — Follower Utils (PLAYER or NPC-local context)
+--
+-- Applies a list of downtime-repair ops to SELF's equipped items: adds the
+-- planned durability and consumes 1 from self's worst repair tool per op.
+-- Required by both player.lua (player-owned items) and npc-local.lua
+-- (follower-owned items), so it lives here once.
+
+local types = require('openmw.types')
+local selfObj = require('openmw.self')
+
+local M = {}
+
+local function maxDur(item)
+    local rec
+    if types.Armor.objectIsInstance(item) then
+        rec = types.Armor.record(item.recordId)
+    elseif types.Weapon.objectIsInstance(item) then
+        rec = types.Weapon.record(item.recordId)
+    elseif types.Clothing.objectIsInstance(item) then
+        rec = types.Clothing.record(item.recordId)
+    end
+    return rec and rec.maxDurability or nil
+end
+
+local function findEquipped(recordId)
+    local id = tostring(recordId):lower()
+    for _, item in pairs(types.Actor.getEquipment(selfObj)) do
+        if tostring(item.recordId):lower() == id then
+            return item
+        end
+    end
+    return nil
+end
+
+--- Worst repair tool (lowest remaining durability, > 0), or nil.
+local function worstTool()
+    local worst
+    for _, item in ipairs(types.Actor.inventory(selfObj):getAll(types.Repair)) do
+        local cond = item.itemData.condition
+        if cond and cond > 0 and (not worst or cond < worst.cond) then
+            worst = { item = item, cond = cond }
+        end
+    end
+    return worst
+end
+
+--- Equipped items of `actor` below threshold: { id=, cond=, max= }.
+-- Shared by downtime repair (PLAYER) and shopping repair (GLOBAL).
+function M.damagedItems(actor, threshold)
+    local out = {}
+    for _, item in pairs(types.Actor.getEquipment(actor)) do
+        local md = maxDur(item)
+        if md and md > 0 then
+            local cond = item.itemData.condition
+            if cond and cond < md * threshold then
+                out[#out + 1] = { id = item.recordId, cond = cond, max = md }
+            end
+        end
+    end
+    return out
+end
+
+--- Record value of an armor/weapon/clothing item (merchant repair pricing).
+function M.itemValue(recordId)
+    local id = tostring(recordId):lower()
+    for _, T in ipairs({ types.Armor, types.Weapon, types.Clothing }) do
+        local rec = T.record(id)
+        if rec then return rec.value or 0 end
+    end
+    return 0
+end
+
+--- Merchant repair: set listed equipped items to full durability (no tool use).
+function M.applyFull(items)
+    for _, it in ipairs(items or {}) do
+        local item = findEquipped(it.id)
+        if item then
+            item.itemData.condition = it.max
+        end
+    end
+end
+
+--- @param ops array of { id=recordId, add=number }
+--- @return number of ops applied
+function M.apply(ops)
+    local applied = 0
+    for _, op in ipairs(ops or {}) do
+        local item = findEquipped(op.id)
+        if not item then break end
+        local md = maxDur(item)
+        if not md or md <= 0 then break end
+
+        local tool = worstTool()
+        if not tool then break end
+
+        local cond = item.itemData.condition or 0
+        item.itemData.condition = math.min(cond + op.add, md)
+        tool.item.itemData.condition = tool.cond - 1
+        applied = applied + 1
+    end
+    return applied
+end
+
+return M

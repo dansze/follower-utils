@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Generate FollowerUtils.esp — a minimal TES3 (Morrowind-era) content file.
 
-Creates one dialogue topic, "Follower Stats", with two responses:
-  * FollowerStatsInfo    — condition `Local companion >= 1`; when it fires, the
-                           Lua mod (scripts/follower-utils/player.lua) shows the
-                           auto-calc stats report.
-  * FollowerStatsRefusal — unconditional fallback line for non-companions.
+Creates four dialogue topics:
+  * "Follower Stats" — two responses: FollowerStatsInfo (condition `Local
+    companion >= 1`, triggers the auto-calc stats report) and
+    FollowerStatsRefusal (unconditional fallback).
+  * "Tell me about yourself" / "Teach me a spell" / "Fund my training" — one
+    response each, gated on `Local companion >= 1` with no fallback, so the
+    topic only appears for companions. The Lua mod (player.lua) picks up the
+    INFO id via the DialogueResponse event and runs the feature.
 
 Layout verified against Morrowind.esm and OpenMW's esm3 loaders
 (loaddial.cpp / loadinfo.cpp / dialoguecondition.cpp / variantimp.cpp).
@@ -21,6 +24,15 @@ INFO_REPORT = "FollowerStatsInfo"
 INFO_REFUSAL = "FollowerStatsRefusal"
 REPORT_TEXT = "You ask me about my abilities."
 REFUSAL_TEXT = "I am not your companion."
+
+# New feature topics: (topic text, INFO id, NPC line). Each is a single INFO
+# gated on `Local companion >= 1`, no fallback — the topic only shows for
+# companions.
+FEATURE_TOPICS = [
+    ("Tell me about yourself", "FollowerUtilsInspect", "You ask about your companion."),
+    ("Teach me a spell", "FollowerUtilsTeach", "You offer to teach the companion a spell."),
+    ("Fund my training", "FollowerUtilsTrain", "You offer to fund the companion's training."),
+]
 
 
 def sub(name, payload):
@@ -39,19 +51,25 @@ def record(name, *subs):
     return name.encode("ascii") + struct.pack("<III", len(body), 0, 0) + body
 
 
+def companion_condition():
+    """SCVR rule (Local `companion` Ge 1) + INTV value."""
+    return sub("SCVR", b"03sX3companion") + sub("INTV", struct.pack("<i", 1))
+
+
 def build(master, master_size):
+    data12 = struct.pack("<iibbbx", 0, 0, -1, -1, -1)  # type=0, disp=0, rank/gender/pcrank=-1
+    n_records = 1 + 1 + 2 + len(FEATURE_TOPICS) * 2  # TES3 + DIAL_ + 2x INFO + per topic
+
     # --- TES3 header record: HEDR + MAST/DATA ---
     hedr = struct.pack("<fI", 1.6, 0)  # version, type (0=ESP, 1=ESM)
     hedr += b"Follower Utils".ljust(32, b"\x00")
-    hedr += b"Adds a Follower Stats topic to companion dialogue.".ljust(256, b"\x00")
-    hedr += struct.pack("<I", 3)  # record count (DIAL_ + 2x INFO)
+    hedr += b"Adds companion dialogue topics for the Follower Utils mod.".ljust(256, b"\x00")
+    hedr += struct.pack("<I", n_records)
     # MAST DATA is 8 bytes in vanilla-format files (u32 size + u32 zero)
     tes3 = record("TES3", sub("HEDR", hedr), sub("MAST", s(master)), sub("DATA", struct.pack("<II", master_size, 0)))
 
-    # --- DIAL_: topic, type 0 ---
+    # --- DIAL_: "Follower Stats" topic, type 0 ---
     dial = record("DIAL", sub("NAME", s(TOPIC_ID)), sub("DATA", b"\x00"))
-
-    data12 = struct.pack("<iibbbx", 0, 0, -1, -1, -1)  # type=0, disp=0, rank/gender/pcrank=-1
 
     # --- INFO: report, gated on Local companion >= 1 ---
     info_report = record(
@@ -61,8 +79,7 @@ def build(master, master_size):
         sub("NNAM", s(INFO_REFUSAL)),
         sub("DATA", data12),
         sub("NAME", s(REPORT_TEXT)),
-        sub("SCVR", b"03sX3companion"),  # index 0, Local, short, Ge(3), var "companion"
-        sub("INTV", struct.pack("<i", 1)),
+        companion_condition(),
     )
 
     # --- INFO: refusal, unconditional fallback ---
@@ -75,7 +92,19 @@ def build(master, master_size):
         sub("NAME", s(REFUSAL_TEXT)),
     )
 
-    return tes3 + dial + info_report + info_refusal
+    out = tes3 + dial + info_report + info_refusal
+    for topic, info_id, text in FEATURE_TOPICS:
+        out += record("DIAL", sub("NAME", s(topic)), sub("DATA", b"\x00"))
+        out += record(
+            "INFO",
+            sub("INAM", s(info_id)),
+            sub("PNAM", s(topic)),
+            sub("NNAM", b"\x00"),  # end of chain
+            sub("DATA", data12),
+            sub("NAME", s(text)),
+            companion_condition(),
+        )
+    return out
 
 
 def verify(blob):
@@ -99,13 +128,20 @@ def verify(blob):
         recs.append((name, subs))
         off = end
 
-    assert [r[0] for r in recs] == ["TES3", "DIAL", "INFO", "INFO"], recs
+    n = len(FEATURE_TOPICS)
+    expected = ["TES3", "DIAL", "INFO", "INFO"] + [x for _ in FEATURE_TOPICS for x in ("DIAL", "INFO")]
+    assert [r[0] for r in recs] == expected, recs
     assert recs[1][1] == ["NAME", "DATA"]
     assert recs[2][1] == ["INAM", "PNAM", "NNAM", "DATA", "NAME", "SCVR", "INTV"]
     assert recs[3][1] == ["INAM", "PNAM", "NNAM", "DATA", "NAME"]
+    for k in range(n):
+        assert recs[4 + 2 * k][1] == ["NAME", "DATA"]
+        assert recs[5 + 2 * k][1] == ["INAM", "PNAM", "NNAM", "DATA", "NAME", "SCVR", "INTV"]
+    # HEDR record count matches (subheader 8 + version 4 + type 4 + name 32 + desc 256)
+    assert struct.unpack_from("<I", blob, blob.find(b"HEDR") + 8 + 4 + 4 + 32 + 256)[0] == len(recs)
     # SCVR rule + INTV value sanity: rule(14) then INTV 4CC + u32 size + i32 value
+    assert blob.count(b"03sX3companion") == n + 1, "missing companion condition rules"
     i = blob.find(b"03sX3companion")
-    assert i != -1, "missing companion condition rule"
     assert blob[i + 14 : i + 18] == b"INTV", "INTV must follow the SCVR rule"
     assert struct.unpack_from("<i", blob, i + 22)[0] == 1, "INTV value must be 1"
 

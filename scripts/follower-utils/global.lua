@@ -1,0 +1,235 @@
+-- global.lua — Follower Utils (GLOBAL context)
+--
+-- Controller. Receives work orders from the PLAYER and NPC-local scripts via
+-- core.sendGlobalEvent and executes them. Owns the only global-only APIs
+-- (world.createRecord / world.createObject, item moveInto). Stat, gold and
+-- item-condition mutations are forwarded to the affected actor's local script
+-- (npc-local.lua), which applies them on self — local-context modification is
+-- the safest path.
+--
+-- Player-visible messages: a local event sent to the player object; player.lua
+-- renders it (openmw.ui is only available in PLAYER context).
+
+local core = require('openmw.core')
+local types = require('openmw.types')
+local world = require('openmw.world')
+
+local barter = require('scripts.follower-utils.barter')
+local repairApply = require('scripts.follower-utils.repair-apply')
+
+-- Shopping repair uses the same threshold as downtime (keep in sync).
+local REPAIR_THRESHOLD = 0.9
+
+--- Resolve a live actor by RefId (serialized form, lowercase).
+local function findActor(refId)
+    for _, obj in pairs(world.getObjectsByRecordId(refId)) do
+        if types.Actor.objectIsInstance(obj) and not types.Actor.isDead(obj) then
+            return obj
+        end
+    end
+    return nil
+end
+
+--- Work order to an actor's attached local script (npc-local.lua).
+local function sendToActor(actor, event, data)
+    actor:sendEvent(event, data)
+end
+
+local function getPlayer()
+    for _, p in ipairs(world.players) do
+        return p
+    end
+    return nil
+end
+
+--- Find-or-create the potion record. createRecordDraft has no id field (the
+-- draft would keep a template's id and clobber it), so drafts are blank with
+-- all fields set; world.createRecord assigns the id. Dedupe across sessions
+-- by exact name — our names are deterministic.
+local function getPotionRecord(p)
+    for _, rec in ipairs(types.Potion.records) do
+        if rec.name == p.name then
+            return tostring(rec.id):lower()
+        end
+    end
+    local draft = types.Potion.createRecordDraft({
+        name = p.name,
+        model = 'm/misc_potion_' .. p.visual:lower() .. '_01.nif',
+        icon = 'm/tx_potion_' .. p.visual:lower() .. '_01.tga',
+        weight = 0.2,
+        value = p.value or 0,
+        effects = {
+            { id = p.effectId, range = 0, magnitudeMin = p.mag, magnitudeMax = p.mag, duration = p.dur },
+        },
+    })
+    local rec = world.createRecord(draft)
+    return tostring(rec.id):lower()
+end
+
+--- Player-visible message (rendered by player.lua via the 'FollowerUtilsMessage'
+-- local event on the player object). msg = { text=, opts= } or
+-- { key=l10nKey, args=table } — the PLAYER script owns l10n rendering.
+local function notifyPlayer(msg)
+    for _, player in ipairs(world.players) do
+        player:sendEvent('FollowerUtilsMessage', msg)
+    end
+end
+
+-- Tolerant stat accessor lookup (keys may be ESM-case or lowercase depending on build).
+local function statFn(tbl, id)
+    local v = tbl[id] or tbl[id:lower()]
+    if not v and id == id:lower() then
+        v = tbl[id:sub(1, 1):upper() .. id:sub(2)]
+    end
+    return v
+end
+
+local function skillVal(actor, id)
+    local fn = statFn(types.NPC.stats.skills, id)
+    return fn and fn(actor).modified or 0
+end
+
+local function attrVal(actor, id)
+    local fn = statFn(types.Actor.stats.attributes, id)
+    return fn and fn(actor).modified or 0
+end
+
+local handlers = {
+    -- Teach Spells: PLAYER validated eligibility (spell known to player, not
+    -- known to npc, cast chance >= 50); forward the grant to the npc's local
+    -- script, which adds it on self.
+    FollowerUtilsTeachSpell = function(data)
+        local npc = findActor(data.npcId)
+        if npc then
+            sendToActor(npc, 'fuLearnSpell', { spellId = data.spellId })
+        end
+    end,
+
+    -- Level Up: PLAYER checked the level gate and took the gold; forward the
+    -- stat recomputation to the npc's local script.
+    FollowerUtilsLevelUp = function(data)
+        local npc = findActor(data.npcId)
+        if npc then
+            sendToActor(npc, 'fuLevelUp')
+        end
+    end,
+
+    -- Downtime alchemy: PLAYER planned the orders (tier, mag/dur from the
+    -- vanilla formula); here we do the global-only part: record creation,
+    -- item spawn, delivery. Affordability is checked against the maker's
+    -- barter gold (global may read it); payment goes to the maker's local
+    -- script (self mutation).
+    FollowerUtilsCraftPotions = function(data)
+        local maker = findActor(data.makerId)
+        if not maker then return end
+
+        local cost = data.costPerPotion or 0
+        if cost <= 0 then return end
+        local affordable = math.floor(types.Actor.getBarterGold(maker) / cost)
+        if affordable <= 0 then return end
+
+        -- Take orders until the gold runs out (each physical potion costs `cost`).
+        local picked, spent = {}, 0
+        for _, p in ipairs(data.potions) do
+            if spent + p.qty <= affordable then
+                picked[#picked + 1] = p
+                spent = spent + p.qty
+            else
+                break
+            end
+        end
+        if #picked == 0 then return end
+
+        local made = 0
+        for _, p in ipairs(picked) do
+            local recId = getPotionRecord(p)
+            if recId then
+                local dest = (p.memberId == 'player') and getPlayer() or findActor(p.memberId)
+                if dest then
+                    local item = world.createObject(recId, p.qty)
+                    item:moveInto(types.Actor.inventory(dest))
+                    made = made + p.qty
+                end
+            end
+        end
+
+        if made > 0 then
+            sendToActor(maker, 'fuPay', { amount = made * cost })
+        end
+    end,
+
+    -- Shopping repair: the merchant's own local script fired this on player
+    -- activation. Price each party member's sub-threshold gear with the
+    -- vanilla merchant-repair formula (player-side barter terms, merchant's
+    -- real stats), then have each owner repair + pay from their own barter
+    -- gold via their local script.
+    FollowerUtilsMerchantRepair = function(data)
+        local merchant = findActor(data.merchantId)
+        if not merchant then return end
+        local player = getPlayer()
+        if not player then return end
+
+        local fBase, fMult = core.getGMST('fFatigueBase'), core.getGMST('fFatigueMult')
+        local fRepairMult = core.getGMST('fRepairMult')
+
+        local function fatigueTermOf(o)
+            local f = types.Actor.stats.dynamic.fatigue(o)
+            return barter.fatigueTerm(fBase, fMult, f.current, f.base)
+        end
+
+        local pcSide = {
+            disposition = types.NPC.getDisposition(merchant, player),
+            mercantile = skillVal(player, 'mercantile'),
+            luck = attrVal(player, 'luck'),
+            personality = attrVal(player, 'personality'),
+            fatigueTerm = fatigueTermOf(player),
+        }
+        local npcSide = {
+            mercantile = skillVal(merchant, 'mercantile'),
+            luck = attrVal(merchant, 'luck'),
+            personality = attrVal(merchant, 'personality'),
+            fatigueTerm = fatigueTermOf(merchant),
+        }
+
+        -- DESIGN: followers repair THEIR gear (the player uses the vanilla
+        -- merchant window). Members = companions in the scene.
+        local members = {}
+        for _, obj in ipairs(world.activeActors) do
+            if obj ~= player and types.NPC.objectIsInstance(obj) and not types.Actor.isDead(obj) then
+                for _, f in ipairs(types.NPC.getFactions(obj)) do
+                    if tostring(f):lower() == 'companion' then
+                        members[#members + 1] = obj
+                        break
+                    end
+                end
+            end
+        end
+
+        if #members == 0 then return end
+
+        local repaired, skipped = 0, 0
+        for _, m in ipairs(members) do
+            for _, it in ipairs(repairApply.damagedItems(m, REPAIR_THRESHOLD)) do
+                -- Merchant repair cost (Research:Merchant repair).
+                local p = math.max(1, repairApply.itemValue(it.id))
+                local r = math.max(1, barter.int(it.max / p))
+                local x = barter.int((it.max - it.cond) / r)
+                x = barter.int(fRepairMult * x)
+                local cost = barter.offer(pcSide, npcSide, x, true)
+                if types.Actor.getBarterGold(m) >= cost then
+                    m:sendEvent('fuRepairFull', { items = { { id = it.id, max = it.max } }, pay = cost })
+                    repaired = repaired + 1
+                else
+                    skipped = skipped + 1
+                end
+            end
+        end
+
+        if repaired > 0 or skipped > 0 then
+            local key = skipped > 0 and 'shopping_repair_skipped' or 'shopping_repair'
+            notifyPlayer({ key = key, args = { n = repaired, skipped = skipped } })
+        end
+    end,
+}
+
+return { eventHandlers = handlers }

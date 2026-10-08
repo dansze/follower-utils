@@ -91,4 +91,16 @@ function M.compute(data)
     return { attributes = attrs, derived = { health = health, magicka = magicka, fatigue = fatigue }, skills = skills }
 end
 
+--- Round away from the autocalculated baseline (up if higher, down if lower).
+function M.roundAway(x, base)
+    if x >= base then return math.ceil(x) else return math.floor(x) end
+end
+
+--- Level Up ratio method for one stat: ratio = current / oldBaseline,
+-- new value = roundAway(newBaseline * ratio). Self-healing (nothing stored).
+function M.ratioStat(current, oldBaseline, newBaseline)
+    local ratio = oldBaseline > 0 and (current / oldBaseline) or 1
+    return M.roundAway(newBaseline * ratio, newBaseline)
+end
+
 return M

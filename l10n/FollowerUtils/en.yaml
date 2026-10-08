@@ -1,15 +1,31 @@
-# Follower Utils — English strings (ICU MessageFormat)
-# Loaded from l10n/FollowerUtils/en.yaml via core.l10n('FollowerUtils', 'en').
-
-report_header: "{name} — level {level, number, integer} {race} {class}. Autocalc flag: {autocalc,select,0{off}1{on} other{unknown}}"
+# Follower Utils — English strings (ICU MessageFormat patterns).
+# Loaded from VFS path l10n/FollowerUtils/en.yaml.
+report_header: "{name} — Level {level}, {race} {class}{autocalc,select,yes{ (autocalc)}no{}other{}}"
 report_attributes: "Attributes:"
-report_derived: "Vital stats:"
+report_derived: "Derived:"
 report_skills: "Skills:"
-stat_line: "{name}: {value, number, integer}"
-stat_diff: "{name}: {actual, number, integer} (auto-calculated: {auto, number, integer})"
-report_summary: "{matching, number, integer} of {total, number, integer} stats match the auto-calculated values."
-
-# Stat display names (pass-through for translators)
+report_summary: "{matching} of {total} stats match auto-calc"
+stat_line: "{name}: {value}"
+stat_diff: "{name}: {actual} (auto-calc {auto})"
+inspect_header: "{name} — Level {level}, {class}"
+inspect_birthsign: "Birthsign: {sign}"
+inspect_no_birthsign: "Birthsign: unknown"
+inspect_faction: "Faction: {faction}"
+inspect_no_faction: "Faction: none"
+teach_title: "Teach {npc} a spell"
+teach_none: "There are no spells you can teach this companion."
+taught: "You teach {name} to {npc}."
+close: "Close"
+train_confirm: "Fund {npc}'s training?"
+train_cost: "Cost: {cost} gold"
+train_too_high: "{npc} is not lower level than you."
+train_no_gold: "You don't have {cost} gold for that."
+trained: "{npc} advances a level ({cost} gold)."
+fund: "Fund"
+cancel: "Cancel"
+downtime_repair: "Your followers performed {n} repair(s) during the downtime."
+shopping_repair: "The merchant repaired {n} item(s) for your party."
+shopping_repair_skipped: "The merchant repaired {n} item(s); {skipped} more were too expensive to repair."
 stat_name_strength: "Strength"
 stat_name_intelligence: "Intelligence"
 stat_name_willpower: "Willpower"
