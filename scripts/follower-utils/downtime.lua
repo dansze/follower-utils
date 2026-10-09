@@ -19,15 +19,14 @@ local selfObj = require('openmw.self')
 local repairPlan = require('scripts.follower-utils.repair-plan')
 local repairApply = require('scripts.follower-utils.repair-apply')
 local alchemyPlan = require('scripts.follower-utils.alchemy-plan')
+local SETTINGS = require('scripts.follower-utils.shared.settings')
 
 local t = core.l10n('FollowerUtils', 'en')
 
--- Settings (module-local defaults; no settings UI yet — add when asked).
-local REPAIRS_PER_HOUR = 2 -- ops per hour of downtime; 0 = unlimited
-local REPAIR_THRESHOLD = 0.9 -- repair items below this fraction of max
+-- User-tunable settings (repair threshold, ops/hour) live in shared/settings.lua,
+-- registered in the engine's settings menu by global.lua; read live via SETTINGS.get.
 local MIN_ARMORER = 30
 
-local POTIONS_PER_HOUR = 1 -- potions per hour of downtime; 0 = unlimited
 local MIN_ALCHEMY = 30
 local POTIONS_COST = 0.5 -- fraction of vanilla base cost
 local POTION_STOCK = 10 -- stock maintained per member per effect type
@@ -80,7 +79,8 @@ local function collectDamaged(followers)
     end
     local out = {}
     for _, actor in ipairs(actors) do
-        for _, it in ipairs(repairApply.damagedItems(actor, REPAIR_THRESHOLD)) do
+        local threshold = SETTINGS.get(SETTINGS.repairThreshold)
+        for _, it in ipairs(repairApply.damagedItems(actor, threshold)) do
             out[#out + 1] = { id = it.id, owner = actor, cond = it.cond, max = it.max }
         end
     end
@@ -116,14 +116,16 @@ local function doRepair(repairers, followers, hours)
                 owner = f,
                 armorerEff = armorer + attrValue(f, 'luck') / 10 + attrValue(f, 'strength') / 10,
                 tools = tools,
-                budget = REPAIRS_PER_HOUR == 0 and math.huge or (REPAIRS_PER_HOUR * hours),
+                budget = SETTINGS.get(SETTINGS.repairsPerHour) == 0
+                    and math.huge or (SETTINGS.get(SETTINGS.repairsPerHour) * hours),
             }
         end
     end
     if #entries == 0 then return end
     table.sort(entries, function(a, b) return a.armorerEff > b.armorerEff end)
 
-    local ops = repairPlan.plan(items, entries, core.getGMST('fRepairAmountMult'), REPAIR_THRESHOLD)
+    local ops = repairPlan.plan(items, entries, core.getGMST('fRepairAmountMult'),
+        SETTINGS.get(SETTINGS.repairThreshold))
     if #ops == 0 then return end
 
     -- Dispatch by owner: player's own items applied here (self context);
@@ -243,7 +245,8 @@ local function doAlchemy(brewers, followers, hours)
         end
 
         local orders = alchemyPlan.plan({
-            budget = POTIONS_PER_HOUR == 0 and math.huge or (POTIONS_PER_HOUR * hours),
+            budget = SETTINGS.get(SETTINGS.potionsPerHour) == 0
+                and math.huge or (SETTINGS.get(SETTINGS.potionsPerHour) * hours),
             stockCap = POTION_STOCK,
             qty = qty,
             effects = EFFECT_IDS,

@@ -13,12 +13,31 @@
 local core = require('openmw.core')
 local types = require('openmw.types')
 local world = require('openmw.world')
+local I = require('openmw.interfaces')
 
 local barter = require('scripts.follower-utils.barter')
 local repairApply = require('scripts.follower-utils.repair-apply')
+local SETTINGS = require('scripts.follower-utils.shared.settings')
 
--- Shopping repair uses the same threshold as downtime (keep in sync).
-local REPAIR_THRESHOLD = 0.9
+-- Settings UI: page + group in the engine's settings menu. Values land in
+-- the permanent global storage section named after the group key and are
+-- read live via SETTINGS.get (shopping repair below, downtime in player).
+I.Settings.registerPage {
+    key = 'FollowerUtils',
+    l10n = 'FollowerUtils',
+    name = 'Follower Utils',
+    description = 'Companion quality-of-life: teach, train, and downtime repair/brewing.',
+}
+
+I.Settings.registerGroup {
+    key = SETTINGS.group,
+    l10n = 'FollowerUtils',
+    page = 'FollowerUtils',
+    name = 'Follower Utils',
+    description = 'Downtime and shopping repair settings',
+    permanentStorage = true,
+    settings = SETTINGS.entries,
+}
 
 --- Resolve a live actor by RefId (serialized form, lowercase).
 local function findActor(refId)
@@ -209,7 +228,7 @@ local handlers = {
 
         local repaired, skipped = 0, 0
         for _, m in ipairs(members) do
-            for _, it in ipairs(repairApply.damagedItems(m, REPAIR_THRESHOLD)) do
+            for _, it in ipairs(repairApply.damagedItems(m, SETTINGS.get(SETTINGS.repairThreshold))) do
                 -- Merchant repair cost (Research:Merchant repair).
                 local p = math.max(1, repairApply.itemValue(it.id))
                 local r = math.max(1, barter.int(it.max / p))

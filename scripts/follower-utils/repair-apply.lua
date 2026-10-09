@@ -6,7 +6,13 @@
 -- (follower-owned items), so it lives here once.
 
 local types = require('openmw.types')
-local selfObj = require('openmw.self')
+
+-- openmw.self is only available in PLAYER/NPC-local contexts. This module is
+-- also required from the global script (damagedItems/itemValue), so defer the
+-- require to the functions that actually touch self.
+local function selfRef()
+    return require('openmw.self')
+end
 
 local M = {}
 
@@ -24,6 +30,7 @@ end
 
 local function findEquipped(recordId)
     local id = tostring(recordId):lower()
+    local selfObj = selfRef()
     for _, item in pairs(types.Actor.getEquipment(selfObj)) do
         if tostring(item.recordId):lower() == id then
             return item
@@ -34,6 +41,7 @@ end
 
 --- Worst repair tool (lowest remaining durability, > 0), or nil.
 local function worstTool()
+    local selfObj = selfRef()
     local worst
     for _, item in ipairs(types.Actor.inventory(selfObj):getAll(types.Repair)) do
         local cond = item.itemData.condition
