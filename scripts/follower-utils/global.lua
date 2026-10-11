@@ -13,10 +13,59 @@
 local core = require('openmw.core')
 local types = require('openmw.types')
 local world = require('openmw.world')
+local I = require('openmw.interfaces')
 
 local barter = require('scripts.follower-utils.barter')
 local repairApply = require('scripts.follower-utils.repair-apply')
 local SETTINGS = require('scripts.follower-utils.shared.settings')
+
+-- ---------------------------------------------------------------------------
+-- Dialogue topic gate.
+--
+-- The ESP's mod topics are conditioned on global FUFollowerTarget Ge 1
+-- (see tools/make_esp.py). OpenMW rebuilds each NPC's topic list from those
+-- conditions every time a conversation opens or a response is given, so
+-- toggling the global here controls topic visibility per conversation.
+--
+-- Note (engine timing): onActivate is pumped on the Lua worker thread, while
+-- the first topic list of a conversation is built synchronously on the main
+-- thread when the dialogue window opens. The gate therefore applies from the
+-- second list rebuild of a conversation (after any topic selection). A small
+-- engine patch (synchronous pre-dialogue hook before DialogueWindow::setPtr's
+-- updateTopics) would make it apply immediately.
+-- ---------------------------------------------------------------------------
+
+local GATE_GLOBAL = 'FUFollowerTarget'
+
+local function setGate(on)
+    pcall(function()
+        core.mwscripts.getGlobalVariables()[GATE_GLOBAL] = on and 1 or 0
+    end)
+end
+
+--- True if FDU reports obj as following the player. Falls back to the NPC's
+-- own `companion` local when Follower Detection Util is not installed.
+local function isDetectedFollower(obj)
+    local fdu = I.FollowerDetectionUtil
+    if fdu then
+        local st = fdu.getFollowerList()[obj.id]
+        return (st ~= nil) and st.followsPlayer or false
+    end
+    local ok, script = pcall(function() return core.mwscripts.getLocalScript(obj) end)
+    if ok and script then
+        return (script.variables['companion'] or 0) >= 1
+    end
+    return false
+end
+
+local engineHandlers = {
+    onActivate = function(obj, actor)
+        -- Only player-initiated activations of NPCs matter.
+        if not types.Player.objectIsInstance(actor) then return end
+        if not types.NPC.objectIsInstance(obj) then return end
+        setGate(isDetectedFollower(obj))
+    end,
+}
 
 --- Resolve a live actor by RefId (serialized form, lowercase).
 local function findActor(refId)
@@ -230,4 +279,4 @@ local handlers = {
     end,
 }
 
-return { eventHandlers = handlers }
+return { eventHandlers = handlers, engineHandlers = engineHandlers }

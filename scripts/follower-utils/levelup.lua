@@ -17,6 +17,8 @@ local barter = require('scripts.follower-utils.barter')
 
 local t = core.l10n('FollowerUtils', 'en')
 
+local M = {}
+
 local C_GOLD = util.color.rgb(0.76, 0.7, 0.5)
 local C_WHITE = util.color.rgb(0.96, 0.96, 0.9)
 

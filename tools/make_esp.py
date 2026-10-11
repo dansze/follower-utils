@@ -2,13 +2,15 @@
 """Generate FollowerUtils.esp — a minimal TES3 (Morrowind-era) content file.
 
 Creates four dialogue topics:
-  * "Follower Stats" — two responses: FollowerStatsInfo (condition `Local
-    companion >= 1`, triggers the auto-calc stats report) and
+  * "Follower Stats" — two responses: FollowerStatsInfo (condition global
+    `FUFollowerTarget >= 1`, triggers the auto-calc stats report) and
     FollowerStatsRefusal (unconditional fallback).
   * "Tell me about yourself" / "Teach me a spell" / "Fund my training" — one
-    response each, gated on `Local companion >= 1` with no fallback, so the
-    topic only appears for companions. The Lua mod (player.lua) picks up the
-    INFO id via the DialogueResponse event and runs the feature.
+    response each, gated on global `FUFollowerTarget >= 1` with no fallback.
+  * GLOB record `FUFollowerTarget` (short, 0) — runtime gate toggled by the
+    Lua mod (global.lua onActivate) from Follower Detection Util state when
+    the player activates an NPC. Topic conditions are re-evaluated every time
+    the topic list is built, so the toggle takes effect per conversation.
 
 Layout verified against Morrowind.esm and OpenMW's esm3 loaders
 (loaddial.cpp / loadinfo.cpp / dialoguecondition.cpp / variantimp.cpp).
@@ -19,6 +21,9 @@ import argparse
 import os
 import struct
 
+# Runtime gate: 1 while the player is talking to a detected follower.
+GLOBAL_ID = "FUFollowerTarget"
+
 TOPIC_ID = "Follower Stats"
 INFO_REPORT = "FollowerStatsInfo"
 INFO_REFUSAL = "FollowerStatsRefusal"
@@ -26,8 +31,8 @@ REPORT_TEXT = "You ask me about my abilities."
 REFUSAL_TEXT = "I am not your companion."
 
 # New feature topics: (topic text, INFO id, NPC line). Each is a single INFO
-# gated on `Local companion >= 1`, no fallback — the topic only shows for
-# companions.
+# gated on global FUFollowerTarget Ge 1, no fallback — the topic only shows
+# while the gate is set (player talking to a detected follower).
 FEATURE_TOPICS = [
     ("Tell me about yourself", "FollowerUtilsInspect", "You ask about your companion."),
     ("Teach me a spell", "FollowerUtilsTeach", "You offer to teach the companion a spell."),
@@ -51,14 +56,23 @@ def record(name, *subs):
     return name.encode("ascii") + struct.pack("<III", len(body), 0, 0) + body
 
 
-def companion_condition():
-    """SCVR rule (Local `companion` Ge 1) + INTV value."""
-    return sub("SCVR", b"03sX3companion") + sub("INTV", struct.pack("<i", 1))
+def target_condition():
+    """SCVR rule (Global FUFollowerTarget Ge 1) + INTV value.
+
+    Rule bytes: index '0', function '2' (global var), type 's' (short),
+    marker 'X', comparison '3' (Ge) — per esm3/dialoguecondition.cpp.
+    """
+    return sub("SCVR", b"02sX3" + GLOBAL_ID.encode("ascii")) + sub("INTV", struct.pack("<i", 1))
+
+
+def glob_record():
+    """GLOB record: NAME + DATA (1-byte type 's' short + i32 value)."""
+    return record("GLOB", sub("NAME", s(GLOBAL_ID)), sub("DATA", b"s" + struct.pack("<i", 0)))
 
 
 def build(master, master_size):
     data12 = struct.pack("<iibbbx", 0, 0, -1, -1, -1)  # type=0, disp=0, rank/gender/pcrank=-1
-    n_records = 1 + 1 + 2 + len(FEATURE_TOPICS) * 2  # TES3 + DIAL_ + 2x INFO + per topic
+    n_records = 1 + 1 + 2 + len(FEATURE_TOPICS) * 2 + 1  # TES3 + DIAL_ + 2x INFO + per topic + GLOB
 
     # --- TES3 header record: HEDR + MAST/DATA ---
     hedr = struct.pack("<fI", 1.6, 0)  # version, type (0=ESP, 1=ESM)
@@ -79,7 +93,7 @@ def build(master, master_size):
         sub("NNAM", s(INFO_REFUSAL)),
         sub("DATA", data12),
         sub("NAME", s(REPORT_TEXT)),
-        companion_condition(),
+        target_condition(),
     )
 
     # --- INFO: refusal, unconditional fallback ---
@@ -102,8 +116,9 @@ def build(master, master_size):
             sub("NNAM", b"\x00"),  # end of chain
             sub("DATA", data12),
             sub("NAME", s(text)),
-            companion_condition(),
+            target_condition(),
         )
+    out += glob_record()
     return out
 
 
@@ -129,7 +144,7 @@ def verify(blob):
         off = end
 
     n = len(FEATURE_TOPICS)
-    expected = ["TES3", "DIAL", "INFO", "INFO"] + [x for _ in FEATURE_TOPICS for x in ("DIAL", "INFO")]
+    expected = ["TES3", "DIAL", "INFO", "INFO"] + [x for _ in FEATURE_TOPICS for x in ("DIAL", "INFO")] + ["GLOB"]
     assert [r[0] for r in recs] == expected, recs
     assert recs[1][1] == ["NAME", "DATA"]
     assert recs[2][1] == ["INAM", "PNAM", "NNAM", "DATA", "NAME", "SCVR", "INTV"]
@@ -139,11 +154,15 @@ def verify(blob):
         assert recs[5 + 2 * k][1] == ["INAM", "PNAM", "NNAM", "DATA", "NAME", "SCVR", "INTV"]
     # HEDR record count matches (subheader 8 + version 4 + type 4 + name 32 + desc 256)
     assert struct.unpack_from("<I", blob, blob.find(b"HEDR") + 8 + 4 + 4 + 32 + 256)[0] == len(recs)
-    # SCVR rule + INTV value sanity: rule(14) then INTV 4CC + u32 size + i32 value
-    assert blob.count(b"03sX3companion") == n + 1, "missing companion condition rules"
-    i = blob.find(b"03sX3companion")
-    assert blob[i + 14 : i + 18] == b"INTV", "INTV must follow the SCVR rule"
-    assert struct.unpack_from("<i", blob, i + 22)[0] == 1, "INTV value must be 1"
+    # SCVR rule + INTV value sanity: rule then INTV 4CC + u32 size + i32 value
+    rule = b"02sX3" + GLOBAL_ID.encode("ascii")
+    assert blob.count(rule) == n + 1, "missing target condition rules"
+    i = blob.find(rule)
+    assert blob[i + len(rule) : i + len(rule) + 4] == b"INTV", "INTV must follow the SCVR rule"
+    assert struct.unpack_from("<i", blob, i + len(rule) + 8)[0] == 1, "INTV value must be 1"
+    # GLOB record: short type, zero initial value
+    g = recs[-1]
+    assert g[0] == "GLOB" and g[1] == ["NAME", "DATA"], g
 
 
 def main():

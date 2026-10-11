@@ -5,10 +5,12 @@
 -- "Autocalculate" checkbox would produce at their current level) and marks any
 -- difference from their actual base stats.
 --
--- The topic + gating live in a small ESP (see tools/make_esp.py):
---   * INFO with condition `Local companion >= 1` -> report fires (this script)
---   * unconditional fallback INFO -> NPC gives a short refusal line, no Lua
--- so non-companions need no handling here.
+-- The topics + gating live in a small ESP (see tools/make_esp.py):
+--   * each mod topic's INFO is conditioned on global FUFollowerTarget Ge 1,
+--     toggled by global.lua from Follower Detection Util state when the
+--     player activates an NPC -> report/feature fires (this script)
+--   * "Follower Stats" also has an unconditional fallback INFO -> short
+--     refusal line, no Lua, for non-followers.
 
 local core = require('openmw.core')
 local types = require('openmw.types')
@@ -50,6 +52,14 @@ local INSPECT_INFO_ID = 'FollowerUtilsInspect'
 local TEACH_INFO_ID = 'FollowerUtilsTeach'
 local TRAIN_INFO_ID = 'FollowerUtilsTrain'
 
+-- DIAL record ids are the topic texts (see make_esp.py).
+local TOPIC_IDS = {
+    TOPIC_ID,
+    'Tell me about yourself',
+    'Teach me a spell',
+    'Fund my training',
+}
+
 -- Vanilla's 27 skills: governing attribute + specialization (Morrowind.esm SKIL records).
 -- Vanilla is fixed; mod-added skills simply won't be reported.
 local SKILLS = {
@@ -86,8 +96,13 @@ local ATTR_IDS = { 'strength', 'intelligence', 'willpower', 'agility', 'speed', 
 
 local t = core.l10n('FollowerUtils', 'en')
 
+-- Register every mod topic in the engine's known-topics set. Current master
+-- only lists topics the player "knows" (talked about once or added via
+-- addTopic), so without this the feature topics could never appear.
 local function ensureTopic()
-    pcall(function() types.Player.addTopic(selfObj, TOPIC_ID) end)
+    for _, id in ipairs(TOPIC_IDS) do
+        pcall(function() types.Player.addTopic(selfObj, id) end)
+    end
 end
 
 -- Tolerant lookup in a stat accessor table (keys may be ESM-case or lowercase depending on build).
