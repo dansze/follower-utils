@@ -27,20 +27,23 @@ local SETTINGS = require('scripts.follower-utils.shared.settings')
 -- conditions every time a conversation opens or a response is given, so
 -- toggling the global here controls topic visibility per conversation.
 --
--- Note (engine timing): onActivate is pumped on the Lua worker thread, while
--- the first topic list of a conversation is built synchronously on the main
--- thread when the dialogue window opens. The gate therefore applies from the
--- second list rebuild of a conversation (after any topic selection). A small
--- engine patch (synchronous pre-dialogue hook before DialogueWindow::setPtr's
--- updateTopics) would make it apply immediately.
+-- Timing: current builds dispatch player activation through the builtin
+-- GLOBAL script scripts/omw/activationhandlers.lua, which defers the actual
+-- action via world._runStandardActivationAction (LuaManager::addAction).
+-- Queued actions are applied only after all onActivate engine handlers of
+-- the frame have run (applyDelayedActions), so setting the global here
+-- takes effect before the dialogue window builds its topic list.
 -- ---------------------------------------------------------------------------
 
 local GATE_GLOBAL = 'FUFollowerTarget'
 
 local function setGate(on)
-    pcall(function()
-        core.mwscripts.getGlobalVariables()[GATE_GLOBAL] = on and 1 or 0
+    local ok, err = pcall(function()
+        world.mwscript.getGlobalVariables()[GATE_GLOBAL] = on and 1 or 0
     end)
+    if not ok then
+        print('FollowerUtils: failed to set ' .. GATE_GLOBAL .. ': ' .. tostring(err))
+    end
 end
 
 --- True if FDU reports obj as following the player. Falls back to the NPC's
@@ -51,7 +54,7 @@ local function isDetectedFollower(obj)
         local st = fdu.getFollowerList()[obj.id]
         return (st ~= nil) and st.followsPlayer or false
     end
-    local ok, script = pcall(function() return core.mwscripts.getLocalScript(obj) end)
+    local ok, script = pcall(function() return world.mwscript.getLocalScript(obj) end)
     if ok and script then
         return (script.variables['companion'] or 0) >= 1
     end
@@ -60,9 +63,10 @@ end
 
 local engineHandlers = {
     onActivate = function(obj, actor)
-        -- Only player-initiated activations of NPCs matter.
         if not types.Player.objectIsInstance(actor) then return end
-        if not types.NPC.objectIsInstance(obj) then return end
+        local isTalkable = types.NPC.objectIsInstance(obj)
+            or (types.Creature and types.Creature.objectIsInstance(obj) or false)
+        if not isTalkable then return end
         setGate(isDetectedFollower(obj))
     end,
 }
