@@ -13,12 +13,36 @@
 local core = require('openmw.core')
 local types = require('openmw.types')
 local ui = require('openmw.ui')
+local I = require('openmw.interfaces')
 local selfObj = require('openmw.self')
 local autocalc = require('scripts.follower-utils.autocalc')
 local playerEvents = require('scripts.follower-utils.player-events')
 local teach = require('scripts.follower-utils.teach')
 local levelup = require('scripts.follower-utils.levelup')
 local downtime = require('scripts.follower-utils.downtime')
+local SETTINGS = require('scripts.follower-utils.shared.settings')
+
+-- Settings UI: page + group in the engine's settings menu. Registration must
+-- happen in PLAYER context (the openmw.interfaces.Settings binding is not
+-- available in GLOBAL). Values land in the permanent global storage section
+-- named after the group key and are read live via SETTINGS.get (downtime
+-- here, shopping repair in global.lua).
+I.Settings.registerPage {
+    key = 'FollowerUtils',
+    l10n = 'FollowerUtils',
+    name = 'Follower Utils',
+    description = 'Companion quality-of-life: teach, train, and downtime repair/brewing.',
+}
+
+I.Settings.registerGroup {
+    key = SETTINGS.group,
+    l10n = 'FollowerUtils',
+    page = 'FollowerUtils',
+    name = 'Follower Utils',
+    description = 'Downtime and shopping repair settings',
+    permanentStorage = true,
+    settings = SETTINGS.entries,
+}
 
 local TOPIC_ID = 'Follower Stats'
 local REPORT_INFO_ID = 'FollowerStatsInfo'

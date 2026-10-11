@@ -1,25 +1,27 @@
 -- follower-utils — Shared settings definition.
--- Single source of truth for the Settings registration (global.lua) and
--- runtime reads (downtime.lua). Section name == group key; values are read
--- live from the permanent global storage section, falling back to defaults.
+-- Single source of truth for the Settings registration (player.lua, PLAYER
+-- context) and runtime reads (downtime.lua, global.lua). Section name ==
+-- group key; values are read live from the permanent global storage section,
+-- falling back to defaults.
 
 local storage = require('openmw.storage')
 
 local M = {
-    group = 'SettingsGlobalFollowerUtils',
+    -- Prefix matches the registering context (PLAYER), per engine convention.
+    group = 'SettingsPlayerFollowerUtils',
     repairThreshold = 'RepairThreshold',
     repairsPerHour = 'RepairsPerHour',
     potionsPerHour = 'PotionsPerHour',
 }
 
--- Defaults are also the Settings UI defaults (registered by global.lua).
+-- Defaults are also the Settings UI defaults (registered by player.lua).
 M.defaults = {
     [M.repairThreshold] = 0.9, -- repair items below this fraction of max
     [M.repairsPerHour] = 2, -- ops per hour of downtime; 0 = unlimited
     [M.potionsPerHour] = 1, -- potions per hour of downtime; 0 = unlimited
 }
 
--- Settings array for I.Settings.registerGroup (global.lua).
+-- Settings array for I.Settings.registerGroup (player.lua).
 M.entries = {
     {
         key = M.repairThreshold,

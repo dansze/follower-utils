@@ -13,31 +13,10 @@
 local core = require('openmw.core')
 local types = require('openmw.types')
 local world = require('openmw.world')
-local I = require('openmw.interfaces')
 
 local barter = require('scripts.follower-utils.barter')
 local repairApply = require('scripts.follower-utils.repair-apply')
 local SETTINGS = require('scripts.follower-utils.shared.settings')
-
--- Settings UI: page + group in the engine's settings menu. Values land in
--- the permanent global storage section named after the group key and are
--- read live via SETTINGS.get (shopping repair below, downtime in player).
-I.Settings.registerPage {
-    key = 'FollowerUtils',
-    l10n = 'FollowerUtils',
-    name = 'Follower Utils',
-    description = 'Companion quality-of-life: teach, train, and downtime repair/brewing.',
-}
-
-I.Settings.registerGroup {
-    key = SETTINGS.group,
-    l10n = 'FollowerUtils',
-    page = 'FollowerUtils',
-    name = 'Follower Utils',
-    description = 'Downtime and shopping repair settings',
-    permanentStorage = true,
-    settings = SETTINGS.entries,
-}
 
 --- Resolve a live actor by RefId (serialized form, lowercase).
 local function findActor(refId)
