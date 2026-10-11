@@ -66,8 +66,18 @@ def target_condition():
 
 
 def glob_record():
-    """GLOB record: NAME + DATA (1-byte type 's' short + i32 value)."""
-    return record("GLOB", sub("NAME", s(GLOBAL_ID)), sub("DATA", b"s" + struct.pack("<i", 0)))
+    """GLOB record: NAME + FNAM type marker + FLTV value.
+
+    OpenMW's esm3 loader (loadglob.cpp / variant.cpp) reads globals as a
+    typed variant: FNAM HString ('s'/'l'/'f') then the value in FLTV as a
+    float — not the legacy TES3 DATA subrecord.
+    """
+    return record(
+        "GLOB",
+        sub("NAME", s(GLOBAL_ID)),
+        sub("FNAM", b"s\x00"),
+        sub("FLTV", struct.pack("<f", 0.0)),
+    )
 
 
 def build(master, master_size):
@@ -160,9 +170,9 @@ def verify(blob):
     i = blob.find(rule)
     assert blob[i + len(rule) : i + len(rule) + 4] == b"INTV", "INTV must follow the SCVR rule"
     assert struct.unpack_from("<i", blob, i + len(rule) + 8)[0] == 1, "INTV value must be 1"
-    # GLOB record: short type, zero initial value
+    # GLOB record: short type marker, zero float value
     g = recs[-1]
-    assert g[0] == "GLOB" and g[1] == ["NAME", "DATA"], g
+    assert g[0] == "GLOB" and g[1] == ["NAME", "FNAM", "FLTV"], g
 
 
 def main():
