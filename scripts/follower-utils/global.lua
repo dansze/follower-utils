@@ -225,7 +225,7 @@ local handlers = {
 
         local function fatigueTermOf(o)
             local f = types.Actor.stats.dynamic.fatigue(o)
-            return barter.fatigueTerm(fBase, fMult, f.current, f.base)
+            return barter.fatigueTerm(fBase, fMult, f.current, barter.dynMax(f))
         end
 
         local pcSide = {

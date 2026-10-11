@@ -220,7 +220,7 @@ local function buildReport(actor)
 
     table.insert(lines, t('report_skills'))
     for _, skill in ipairs(SKILLS) do
-        addLine(t('stat_name_' .. skill.id:lower()), actualSkill(actor, skill.id), calc.skills[skill.id])
+        addLine(t('stat_name_' .. skill.id:lower()), actualSkill(actor, skill.id), calc.skills[skill.id:lower()])
     end
 
     table.insert(lines, t('report_summary', { matching = matching, total = total }))

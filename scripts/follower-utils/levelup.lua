@@ -46,7 +46,7 @@ end
 
 local function fatigueTerm(actor)
     local f = types.Actor.stats.dynamic.fatigue(actor)
-    return barter.fatigueTerm(core.getGMST('fFatigueBase'), core.getGMST('fFatigueMult'), f.current, f.max)
+    return barter.fatigueTerm(core.getGMST('fFatigueBase'), core.getGMST('fFatigueMult'), f.current, barter.dynMax(f))
 end
 
 --- Base training cost of one skill: skill base value * iTrainingMod (wiki:

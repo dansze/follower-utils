@@ -72,14 +72,14 @@ local function expect(name, actual, want)
 end
 
 -- attributes (hand-computed; note round-half-to-even on 73.5/72.5/49.5)
-expect('Strength',     r.attributes['Strength'],     74)
-expect('Endurance',    r.attributes['Endurance'],    72)
-expect('Agility',      r.attributes['Agility'],      50)
-expect('Speed',        r.attributes['Speed'],        48)
-expect('Intelligence', r.attributes['Intelligence'], 34)
-expect('Willpower',    r.attributes['Willpower'],    34)
-expect('Personality',  r.attributes['Personality'],  33)
-expect('Luck',         r.attributes['Luck'],         40)
+expect('Strength',     r.attributes['strength'],     74)
+expect('Endurance',    r.attributes['endurance'],    72)
+expect('Agility',      r.attributes['agility'],      50)
+expect('Speed',        r.attributes['speed'],        48)
+expect('Intelligence', r.attributes['intelligence'], 34)
+expect('Willpower',    r.attributes['willpower'],    34)
+expect('Personality',  r.attributes['personality'],  33)
+expect('Luck',         r.attributes['luck'],         40)
 
 -- derived
 expect('health',  r.derived.health,  103) -- floor((74+72)/2) + (3+2+1)*(6-1)
@@ -87,27 +87,27 @@ expect('magicka', r.derived.magicka, 68)  -- 2 * INT
 expect('fatigue', r.derived.fatigue, 230) -- STR+WIL+AGI+END
 
 -- skills
-expect('LongBlade (major, spec)',    r.skills['LongBlade'],   58) -- 5+15+25+5 + 5*1.5 = 57.5 -> 58
-expect('MediumArmor (major, spec)',  r.skills['MediumArmor'], 48)
-expect('HeavyArmor (major, spec)',   r.skills['HeavyArmor'],  48)
-expect('Athletics (major, spec)',    r.skills['Athletics'],   48)
-expect('Block (major, spec)',        r.skills['Block'],       42) -- 35 + 7.5 = 42.5 -> 42
-expect('Armorer (minor, spec)',      r.skills['Armorer'],     28) -- 5+0+10+5 + 7.5 = 27.5 -> 28
-expect('Spear (minor, spec)',        r.skills['Spear'],       28) -- 27.5 -> 28
-expect('Marksman (minor, no spec)',  r.skills['Marksman'],    20) -- 15 + 5*1.0
-expect('Axe (minor, spec)',          r.skills['Axe'],         32)
-expect('BluntWeapon (minor, spec)',  r.skills['BluntWeapon'], 32)
+expect('LongBlade (major, spec)',    r.skills['longblade'],   58) -- 5+15+25+5 + 5*1.5 = 57.5 -> 58
+expect('MediumArmor (major, spec)',  r.skills['mediumarmor'], 48)
+expect('HeavyArmor (major, spec)',   r.skills['heavyarmor'],  48)
+expect('Athletics (major, spec)',    r.skills['athletics'],   48)
+expect('Block (major, spec)',        r.skills['block'],       42) -- 35 + 7.5 = 42.5 -> 42
+expect('Armorer (minor, spec)',      r.skills['armorer'],     28) -- 5+0+10+5 + 7.5 = 27.5 -> 28
+expect('Spear (minor, spec)',        r.skills['spear'],       28) -- 27.5 -> 28
+expect('Marksman (minor, no spec)',  r.skills['marksman'],    20) -- 15 + 5*1.0
+expect('Axe (minor, spec)',          r.skills['axe'],         32)
+expect('BluntWeapon (minor, spec)',  r.skills['bluntweapon'], 32)
 for _, id in ipairs({ 'Enchant', 'Destruction', 'Alteration', 'Illusion', 'Conjuration', 'Mysticism',
                       'Restoration', 'Alchemy', 'Unarmored', 'Security', 'Sneak', 'Acrobatics',
                       'LightArmor', 'Mercantile', 'Speechcraft', 'HandToHand' }) do
-    expect('misc ' .. id, r.skills[id], 6) -- 5 + 5*0.1 = 5.5 -> 6
+    expect('misc ' .. id, r.skills[id:lower()], 6) -- 5 + 5*0.1 = 5.5 -> 6
 end
-expect('ShortBlade (misc, race +5)', r.skills['ShortBlade'], 10) -- 5+5 + 0.5 = 10.5 -> 10
+expect('ShortBlade (misc, race +5)', r.skills['shortblade'], 10) -- 5+5 + 0.5 = 10.5 -> 10
 
 -- GMST override: modded fNPCbaseMagickaMult flows through (unrounded, like the engine)
 local r2 = autocalc.compute(setmetatable({ magickaMult = 1.5 }, { __index = data }))
 expect('magicka (mult 1.5)', r2.derived.magicka, 1.5 * 34) -- 51
-assert(r2.derived.health == r.derived.health and r2.attributes['Strength'] == r.attributes['Strength'], 'mult only affects magicka')
+assert(r2.derived.health == r.derived.health and r2.attributes['strength'] == r.attributes['strength'], 'mult only affects magicka')
 
 -- rounding sanity
 assert(autocalc.round(2.5) == 2 and autocalc.round(3.5) == 4 and autocalc.round(2.4) == 2 and autocalc.round(2.6) == 3, 'round')

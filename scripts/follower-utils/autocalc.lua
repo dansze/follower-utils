@@ -37,55 +37,63 @@ end
 --                  specialization = 'combat'|'magic'|'stealth' }
 --   skills       array of all skill records: { id=, attribute=, specialization= }
 --   magickaMult  number (optional), GMST fNPCbaseMagickaMult; default M.NPC_MAGICKA_MULT
--- @return table { attributes = { [attrId]=int },
+-- Ids may arrive in the build's record case (ESM-case or lowercase); they are
+-- normalized to lowercase internally and in the result.
+-- @return table { attributes = { [attrIdLower]=int },
 --                derived    = { health=int, magicka=int, fatigue=int },
---                skills     = { [skillId]=int } }
+--                skills     = { [skillIdLower]=int } }
 function M.compute(data)
     local level = data.level
     local growth = level - 1
     local race, class = data.race, data.class
 
     local major, minor, favored = {}, {}, {}
-    for _, id in ipairs(class.majorSkills) do if id ~= '' then major[id] = true end end
-    for _, id in ipairs(class.minorSkills) do if id ~= '' then minor[id] = true end end
-    for _, id in ipairs(class.attributes) do if id ~= '' then favored[id] = true end end
+    for _, id in ipairs(class.majorSkills) do if id ~= '' then major[id:lower()] = true end end
+    for _, id in ipairs(class.minorSkills) do if id ~= '' then minor[id:lower()] = true end end
+    for _, id in ipairs(class.attributes) do if id ~= '' then favored[id:lower()] = true end end
+
+    local raceSkills = {}
+    for id, bonus in pairs(race.skills or {}) do raceSkills[id:lower()] = bonus end
 
     -- attributes: race base, +10 per class-favored attribute,
     -- +(level-1) * sum of governing-skill modifiers (major 1.0 / minor 0.5 / misc 0.2)
     local attrs = {}
     for attrId, vals in pairs(race.attributes) do
+        local a = attrId:lower()
         local base = data.male and vals.male or vals.female
-        if favored[attrId] then base = base + 10 end
+        if favored[a] then base = base + 10 end
         local modSum = 0
         for _, skill in ipairs(data.skills) do
-            if skill.attribute == attrId then
-                modSum = modSum + (major[skill.id] and 1.0 or minor[skill.id] and 0.5 or 0.2)
+            if skill.attribute:lower() == a then
+                local sid = skill.id:lower()
+                modSum = modSum + (major[sid] and 1.0 or minor[sid] and 0.5 or 0.2)
             end
         end
-        attrs[attrId] = math.min(M.round(base + growth * modSum), 100)
+        attrs[a] = math.min(M.round(base + growth * modSum), 100)
     end
 
     -- derived stats (from final attribute values; unmodified, i.e. no magic effects)
     local mult = 3 + (M.SPEC_HEALTH_BONUS[class.specialization] or 0)
-    if favored['Endurance'] then mult = mult + 1 end
-    local health = math.floor(0.5 * (attrs['Strength'] + attrs['Endurance'])) + mult * growth
+    if favored['endurance'] then mult = mult + 1 end
+    local health = math.floor(0.5 * (attrs['strength'] + attrs['endurance'])) + mult * growth
     -- unrounded, like the engine: magicka base is a float (mult x INT)
-    local magicka = (data.magickaMult or M.NPC_MAGICKA_MULT) * attrs['Intelligence']
-    local fatigue = math.max(0, attrs['Strength'] + attrs['Willpower'] + attrs['Agility'] + attrs['Endurance'])
+    local magicka = (data.magickaMult or M.NPC_MAGICKA_MULT) * attrs['intelligence']
+    local fatigue = math.max(0, attrs['strength'] + attrs['willpower'] + attrs['agility'] + attrs['endurance'])
 
     -- skills: 5 + race bonus + major 25 / minor 10 + specialization bonus 5,
     -- +(level-1) * (majority mult 1.0/0.1 + specialization mult 0.5/0)
     local skills = {}
     for _, skill in ipairs(data.skills) do
-        local base = 5 + (race.skills and race.skills[skill.id] or 0)
-        if minor[skill.id] then base = base + 10 end
-        if major[skill.id] then base = base + 25 end
+        local sid = skill.id:lower()
+        local base = 5 + (raceSkills[sid] or 0)
+        if minor[sid] then base = base + 10 end
+        if major[sid] then base = base + 25 end
         local specMult, specBonus = 0, 0
         if skill.specialization == class.specialization then
             specMult, specBonus = 0.5, 5
         end
-        local majMult = (major[skill.id] or minor[skill.id]) and 1.0 or 0.1
-        skills[skill.id] = math.min(M.round(base + specBonus + growth * (majMult + specMult)), 100)
+        local majMult = (major[sid] or minor[sid]) and 1.0 or 0.1
+        skills[sid] = math.min(M.round(base + specBonus + growth * (majMult + specMult)), 100)
     end
 
     return { attributes = attrs, derived = { health = health, magicka = magicka, fatigue = fatigue }, skills = skills }

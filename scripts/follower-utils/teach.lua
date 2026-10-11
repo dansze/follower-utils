@@ -74,7 +74,7 @@ end
 local function eligibleSpells(npc)
     local fatigue = types.Actor.stats.dynamic.fatigue(npc)
     local fterm = barter.fatigueTerm(
-        core.getGMST('fFatigueBase'), core.getGMST('fFatigueMult'), fatigue.current, fatigue.max)
+        core.getGMST('fFatigueBase'), core.getGMST('fFatigueMult'), fatigue.current, barter.dynMax(fatigue))
     local actor = { willpower = attrValue(npc, 'willpower'), luck = attrValue(npc, 'luck') }
     local known = types.Actor.spells(npc)
     local costMult = core.getGMST('fEffectCostMult')

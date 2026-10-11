@@ -56,9 +56,9 @@ end
 local oldB = autocalc.compute(makeData(5))
 local newB = autocalc.compute(makeData(6))
 -- NPC trained +10 Sword over baseline: delta should scale by new/old baseline ratio.
-local curSword = oldB.skills['Sword'] + 10
-local nextSword = autocalc.ratioStat(curSword, oldB.skills['Sword'], newB.skills['Sword'])
-local expected = math.ceil(newB.skills['Sword'] * (curSword / oldB.skills['Sword']))
+local curSword = oldB.skills['sword'] + 10
+local nextSword = autocalc.ratioStat(curSword, oldB.skills['sword'], newB.skills['sword'])
+local expected = math.ceil(newB.skills['sword'] * (curSword / oldB.skills['sword']))
 check('ratioStat e2e sword', nextSword == expected)
 check('ratioStat e2e grows level step', nextSword > curSword or nextSword == curSword) -- growth positive for combat class
 

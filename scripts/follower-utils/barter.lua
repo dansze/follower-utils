@@ -14,6 +14,13 @@ function M.int(x)
     return x >= 0 and math.floor(x) or -math.floor(-x)
 end
 
+--- Maximum of a dynamic stat, per build: the engine uses getModified()
+-- (= base + modifier). Newer Lua APIs expose that as `max`; older ones only
+-- expose {base, current, modifier}, so fall back to the sum.
+function M.dynMax(stat)
+    return stat.max or (stat.base + stat.modifier)
+end
+
 --- fatigueTerm per Research:Common Terms.
 -- @param fatigueBase GMST fFatigueBase
 -- @param fatigueMult GMST fFatigueMult
