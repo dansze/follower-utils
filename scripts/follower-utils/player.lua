@@ -324,16 +324,25 @@ return {
         DialogueResponse = function(e)
             -- Re-add lazily: cheap + idempotent, covers a missed onLoad.
             ensureTopic()
+            -- DEBUG (remove once topic->window flow is verified):
+            print('[FollowerUtils] DialogueResponse type=' .. tostring(e.type)
+                .. ' info=' .. tostring(e.infoId) .. ' record=' .. tostring(e.recordId))
             if e.type ~= 'topic' then return end
+            -- Build difference: which of infoId/recordId holds the DIAL id vs
+            -- the INFO id varies between OpenMW versions, and RefIds serialize
+            -- lowercase; match either field case-insensitively.
+            local a = tostring(e.infoId):lower()
+            local b = tostring(e.recordId):lower()
+            local function has(id) return a == id:lower() or b == id:lower() end
             local report
-            if e.infoId == REPORT_INFO_ID and e.recordId == TOPIC_ID then
+            if has(REPORT_INFO_ID) then
                 report = buildReport(e.actor)
-            elseif e.infoId == INSPECT_INFO_ID then
+            elseif has(INSPECT_INFO_ID) then
                 report = buildInspect(e.actor)
-            elseif e.infoId == TEACH_INFO_ID then
+            elseif has(TEACH_INFO_ID) then
                 teach.open(e.actor)
                 return
-            elseif e.infoId == TRAIN_INFO_ID then
+            elseif has(TRAIN_INFO_ID) then
                 levelup.open(e.actor)
                 return
             end

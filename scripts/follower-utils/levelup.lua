@@ -159,6 +159,10 @@ end
 function M.open(actor)
     local npcLevel = types.Actor.stats.level(actor).current
     local pcLevel = types.Actor.stats.level(selfObj).current
+    -- DEBUG (remove once topic->window flow is verified):
+    print('[FollowerUtils] train.open npc=' .. tostring(actor.recordId)
+        .. ' npcLvl=' .. tostring(npcLevel) .. ' pcLvl=' .. tostring(pcLevel)
+        .. ' toolkit=' .. tostring(window.available()))
     if npcLevel >= pcLevel then
         ui.showMessage(t('train_too_high', { npc = actor.recordId }), { showInDialogue = true })
         return

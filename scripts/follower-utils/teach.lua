@@ -162,6 +162,9 @@ function M.open(actor)
         items[#items + 1] = { id = s.id, text = s.name .. ' (' .. s.chance .. '%)' }
     end
 
+    -- DEBUG (remove once topic->window flow is verified):
+    print('[FollowerUtils] teach.open npc=' .. tostring(npcName)
+        .. ' items=' .. #items .. ' toolkit=' .. tostring(window.available() and TextItem ~= nil))
     if #items == 0 then
         ui.showMessage(t('teach_none'), { showInDialogue = true })
         return
