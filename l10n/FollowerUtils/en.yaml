@@ -1,6 +1,13 @@
 # Follower Utils — English strings (ICU MessageFormat patterns).
 # Loaded from VFS path l10n/FollowerUtils/en.yaml.
 report_header: "{name} — Level {level}, {race} {class}{autocalc,select,yes{ (autocalc)}no{}other{}}"
+stats_window: "Follower Stats"
+stats_col_attributes: "Attributes"
+stats_col_combat: "Combat"
+stats_col_magic: "Magic"
+stats_col_stealth: "Stealth"
+stats_level: "Level"
+stats_legend: "Colored = differs from auto-calc, shown as actual/auto (green above, orange below)"
 report_attributes: "Attributes:"
 report_derived: "Derived:"
 report_skills: "Skills:"

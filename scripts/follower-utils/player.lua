@@ -17,11 +17,12 @@ local types = require('openmw.types')
 local ui = require('openmw.ui')
 local I = require('openmw.interfaces')
 local selfObj = require('openmw.self')
-local autocalc = require('scripts.follower-utils.autocalc')
 local playerEvents = require('scripts.follower-utils.player-events')
 local teach = require('scripts.follower-utils.teach')
 local levelup = require('scripts.follower-utils.levelup')
+local stats = require('scripts.follower-utils.stats')
 local downtime = require('scripts.follower-utils.downtime')
+local VD = require('scripts.follower-utils.shared.vanilla-data')
 local SETTINGS = require('scripts.follower-utils.shared.settings')
 
 -- Settings UI: page + group in the engine's settings menu. Registration must
@@ -60,39 +61,7 @@ local TOPIC_IDS = {
     'Fund my training',
 }
 
--- Vanilla's 27 skills: governing attribute + specialization (Morrowind.esm SKIL records).
--- Vanilla is fixed; mod-added skills simply won't be reported.
-local SKILLS = {
-    { id = 'Block',       attribute = 'agility',      spec = 'combat' },
-    { id = 'Armorer',     attribute = 'strength',     spec = 'combat' },
-    { id = 'MediumArmor', attribute = 'endurance',    spec = 'combat' },
-    { id = 'HeavyArmor',  attribute = 'endurance',    spec = 'combat' },
-    { id = 'BluntWeapon', attribute = 'strength',     spec = 'combat' },
-    { id = 'LongBlade',   attribute = 'strength',     spec = 'combat' },
-    { id = 'Axe',         attribute = 'strength',     spec = 'combat' },
-    { id = 'Spear',       attribute = 'endurance',    spec = 'combat' },
-    { id = 'Athletics',   attribute = 'speed',        spec = 'combat' },
-    { id = 'Enchant',     attribute = 'intelligence', spec = 'magic' },
-    { id = 'Destruction', attribute = 'willpower',    spec = 'magic' },
-    { id = 'Alteration',  attribute = 'willpower',    spec = 'magic' },
-    { id = 'Illusion',    attribute = 'personality',  spec = 'magic' },
-    { id = 'Conjuration', attribute = 'intelligence', spec = 'magic' },
-    { id = 'Mysticism',   attribute = 'willpower',    spec = 'magic' },
-    { id = 'Restoration', attribute = 'willpower',    spec = 'magic' },
-    { id = 'Alchemy',     attribute = 'intelligence', spec = 'magic' },
-    { id = 'Unarmored',   attribute = 'speed',        spec = 'magic' },
-    { id = 'Security',    attribute = 'intelligence', spec = 'stealth' },
-    { id = 'Sneak',       attribute = 'agility',      spec = 'stealth' },
-    { id = 'Acrobatics',  attribute = 'strength',     spec = 'stealth' },
-    { id = 'LightArmor',  attribute = 'agility',      spec = 'stealth' },
-    { id = 'ShortBlade',  attribute = 'speed',        spec = 'stealth' },
-    { id = 'Marksman',    attribute = 'agility',      spec = 'stealth' },
-    { id = 'Mercantile',  attribute = 'personality',  spec = 'stealth' },
-    { id = 'Speechcraft', attribute = 'personality',  spec = 'stealth' },
-    { id = 'HandToHand',  attribute = 'speed',        spec = 'stealth' },
-}
-
-local ATTR_IDS = { 'strength', 'intelligence', 'willpower', 'agility', 'speed', 'endurance', 'personality', 'luck' }
+-- Vanilla attribute/skill tables live in shared/vanilla-data.lua (VD).
 
 local t = core.l10n('FollowerUtils', 'en')
 
@@ -105,84 +74,10 @@ local function ensureTopic()
     end
 end
 
--- Tolerant lookup in a stat accessor table (keys may be ESM-case or lowercase depending on build).
-local function statFn(tbl, id)
-    local v = tbl[id] or tbl[id:lower()]
-    if not v and id == id:lower() then
-        v = tbl[id:sub(1, 1):upper() .. id:sub(2)]
-    end
-    return v
-end
-
--- Actual BASE stats (what the character sheet maxes are derived from; auto-calc produces bases).
-local function actualAttr(actor, id)
-    local fn = statFn(types.Actor.stats.attributes, id)
-    return fn and math.floor(fn(actor).base + 0.5) or nil
-end
-
-local function actualSkill(actor, id)
-    local fn = statFn(types.NPC.stats.skills, id)
-    return fn and math.floor(fn(actor).base + 0.5) or nil
-end
-
-local function actualDynamic(actor, key)
-    local s = types.Actor.stats.dynamic[key](actor)
-    return math.floor(s.base + 0.5)
-end
-
--- Build the auto-calc input data from race/class records.
-local function buildData(actor)
-    local rec = types.NPC.record(actor)
-    if not rec then return nil end
-    local raceRec = types.NPC.races.record(rec.race)
-    local classRec = types.NPC.classes.record(rec.class)
-    if not raceRec or not classRec then return nil end
-
-    local raceAttrs = {}
-    for _, id in ipairs(ATTR_IDS) do
-        local v = statFn(raceRec.attributes, id)
-        if v then raceAttrs[id] = { male = v.male, female = v.female } end
-    end
-
-    local raceSkills = {}
-    for skillId, bonus in pairs(raceRec.skills or {}) do
-        raceSkills[skillId:lower()] = bonus
-    end
-
-    local function lowerList(list)
-        local out = {}
-        for i, id in ipairs(list or {}) do
-            if id ~= '' then out[i] = id:lower() end
-        end
-        return out
-    end
-
-    return {
-        level = types.Actor.stats.level(actor).current,
-        male = rec.isMale and true or false,
-        -- engine derives NPC magicka as fNPCbaseMagickaMult x INT (creaturestats.cpp);
-        -- nil if the GMST is missing -> autocalc falls back to vanilla 2.0
-        magickaMult = core.getGMST('fNPCbaseMagickaMult'),
-        race = { attributes = raceAttrs, skills = raceSkills },
-        class = {
-            attributes = lowerList(classRec.attributes),
-            majorSkills = lowerList(classRec.majorSkills),
-            minorSkills = lowerList(classRec.minorSkills),
-            specialization = classRec.specialization,
-        },
-        skills = SKILLS,
-    }
-end
-
--- Assemble the full report text.
+-- Assemble the full report text (chat fallback when the stats window can't open).
 local function buildReport(actor)
-    local rec = types.NPC.record(actor)
-    local data = buildData(actor)
-    if not data then return nil end
-    local calc = autocalc.compute(data)
-
-    local raceRec = types.NPC.races.record(rec.race)
-    local classRec = types.NPC.classes.record(rec.class)
+    local d = stats.gather(actor)
+    if not d then return nil end
     local lines = {}
     local total, matching = 0, 0
 
@@ -192,35 +87,31 @@ local function buildReport(actor)
             matching = matching + 1
             table.insert(lines, t('stat_line', { name = name, value = actual }))
         else
-            table.insert(lines, t('stat_diff', { name = name, actual = actual, auto = auto }))
+            table.insert(lines, t('stat_diff', { name = name, actual = actual, auto = math.floor(auto + 0.5) }))
         end
     end
 
     table.insert(lines, t('report_header', {
-        name = rec.name or rec.id,
-        level = data.level,
-        race = raceRec and raceRec.name or rec.race,
-        class = classRec and classRec.name or rec.class,
-        autocalc = rec.isAutocalc and 'yes' or 'no',
+        name = d.name, level = d.level, race = d.race, class = d.class,
+        autocalc = d.isAutocalc and 'yes' or 'no',
     }))
 
     table.insert(lines, t('report_attributes'))
-    for _, id in ipairs(ATTR_IDS) do
-        local auto = calc.attributes[id]
-        if auto then
-            addLine(t('stat_name_' .. id), actualAttr(actor, id), auto)
-        end
+    for _, a in ipairs(d.attributes) do
+        addLine(t('stat_name_' .. a.id), a.actual, a.auto)
     end
 
     table.insert(lines, t('report_derived'))
     for _, key in ipairs({ 'health', 'magicka', 'fatigue' }) do
-        -- engine stores magicka base unrounded (mult x INT); round both sides for the compare
-        addLine(t('stat_name_' .. key), actualDynamic(actor, key), math.floor(calc.derived[key] + 0.5))
+        local dv = d.derived[key]
+        addLine(t('stat_name_' .. key), dv.actual, dv.auto)
     end
 
     table.insert(lines, t('report_skills'))
-    for _, skill in ipairs(SKILLS) do
-        addLine(t('stat_name_' .. skill.id:lower()), actualSkill(actor, skill.id), calc.skills[skill.id:lower()])
+    for _, spec in ipairs(VD.SPECS) do
+        for _, s in ipairs(d.skills[spec]) do
+            addLine(t('stat_name_' .. s.id), s.actual, s.auto)
+        end
     end
 
     table.insert(lines, t('report_summary', { matching = matching, total = total }))
@@ -281,12 +172,11 @@ end
 local function buildInspect(actor)
     local rec = types.NPC.record(actor)
     if not rec then return nil end
-    local data = buildData(actor)
     local classRec = types.NPC.classes.record(rec.class)
 
     local lines = { t('inspect_header', {
         name = rec.name or rec.id,
-        level = data and data.level or '?',
+        level = types.Actor.stats.level(actor).current,
         class = classRec and classRec.name or rec.class,
     }) }
     local sign = deriveBirthsign(actor)
@@ -295,13 +185,13 @@ local function buildInspect(actor)
     table.insert(lines, faction and t('inspect_faction', { faction = faction }) or t('inspect_no_faction'))
 
     table.insert(lines, t('report_attributes'))
-    for _, id in ipairs(ATTR_IDS) do
-        local v = actualAttr(actor, id)
+    for _, id in ipairs(VD.ATTR_IDS) do
+        local v = stats.actualAttr(actor, id)
         if v then table.insert(lines, t('stat_line', { name = t('stat_name_' .. id), value = v })) end
     end
     table.insert(lines, t('report_skills'))
-    for _, skill in ipairs(SKILLS) do
-        local v = actualSkill(actor, skill.id)
+    for _, skill in ipairs(VD.SKILLS) do
+        local v = stats.actualSkill(actor, skill.id)
         if v then table.insert(lines, t('stat_line', { name = t('stat_name_' .. skill.id:lower()), value = v })) end
     end
     return table.concat(lines, '\n')
@@ -336,7 +226,10 @@ return {
             local function has(id) return a == id:lower() or b == id:lower() end
             local report
             if has(REPORT_INFO_ID) then
-                report = buildReport(e.actor)
+                -- Window first; chat report only when it can't open (no toolkit/data).
+                if not stats.open(e.actor) then
+                    report = buildReport(e.actor)
+                end
             elseif has(INSPECT_INFO_ID) then
                 report = buildInspect(e.actor)
             elseif has(TEACH_INFO_ID) then
