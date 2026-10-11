@@ -10,18 +10,16 @@
 local core = require('openmw.core')
 local types = require('openmw.types')
 local ui = require('openmw.ui')
-local util = require('openmw.util')
-local async = require('openmw.async')
 local selfObj = require('openmw.self')
 
 local barter = require('scripts.follower-utils.barter')
 local castchance = require('scripts.follower-utils.castchance')
+local window = require('scripts.follower-utils.shared.window')
+
+-- Toolkit list-row provider (may be absent if OpenMW-UIToolkit is missing).
+local okTi, TextItem = pcall(require, 'scripts.UIToolkit.components.list_items.text_item')
 
 local t = core.l10n('FollowerUtils', 'en')
-
--- Morrowind palette (gold headers, warm white body, dim notes).
-local C_GOLD = util.color.rgb(0.76, 0.7, 0.5)
-local C_WHITE = util.color.rgb(0.96, 0.96, 0.9)
 
 -- ESM school index -> skill id (fixed engine enum, not vanilla data).
 local SCHOOL_SKILLS = { 'destruction', 'alteration', 'illusion', 'conjuration', 'restoration' }
@@ -94,139 +92,90 @@ local function eligibleSpells(npc)
 end
 
 -- ---------------------------------------------------------------------------
--- Window: one root element on the interactive 'Windows' layer. Rebuilt whole
--- on page change (rare user action; avoids in-place content-swap subtleties).
+-- Window: an OpenMW-UIToolkit window (themed title bar/background, native
+-- scrollable spell list). Opens over the active conversation; picking a
+-- spell closes it and sends the work order.
 -- ---------------------------------------------------------------------------
 
 local M = {}
 
+local WND_ID = 'FollowerUtilsTeach'
 local W, H = 460, 560
-local PAD = 12
-local TITLE_H = 36
-local PAGE_BAR_H = 40
-local ROW_H = 28
+local BTN_ROW_H = 44
 
-local element
-local spells = {}
 local npcId
 local npcName
-local offset = 0
+local spellsById = {}
+local refs = {}
 
-local function v2(x, y)
-    return util.vector2(x or 0, y or 0)
-end
-
-local function text(str, x, y, w, h, size, color)
-    local props = {
-        position = v2(x, y),
-        size = v2(w, h),
-        autoSize = false,
-        text = str or '',
-        textSize = size or 16,
-        textColor = color or C_WHITE,
-        textShadow = true,
-    }
-    return { type = ui.TYPE.Text, props = props }
-end
-
-local function close()
-    if element then
-        element:destroy()
-    end
-    element = nil
-end
+local Handler = (window.WindowHandler and window.Class(window.WindowHandler)) or {}
 
 local function teach(spell)
-    close()
+    window.close(WND_ID)
     core.sendGlobalEvent('FollowerUtilsTeachSpell', { npcId = npcId, spellId = spell.id })
     ui.showMessage(t('taught', { name = spell.name, npc = npcName }))
 end
 
-local function build()
-    local listH = H - TITLE_H - PAGE_BAR_H - 2 * PAD
-    local rowsPerPage = math.max(1, math.floor(listH / ROW_H))
-    if offset > #spells - rowsPerPage then
-        offset = math.max(0, #spells - rowsPerPage)
-    end
+function Handler:onOpened(wnd, data)
+    local C = require('openmw.interfaces').UIToolkit.Components
+    local inner = wnd:getInnerSize()
 
-    local children = { text(t('teach_title', { npc = npcName }), PAD, 8, W - 2 * PAD, TITLE_H - 8, 18, C_GOLD) }
-    for i = offset + 1, math.min(#spells, offset + rowsPerPage) do
-        local s = spells[i]
-        children[#children + 1] = {
-            type = ui.TYPE.Text,
-            props = {
-                position = v2(PAD, TITLE_H + PAD + (i - 1 - offset) * ROW_H),
-                size = v2(W - 2 * PAD, ROW_H),
-                autoSize = false,
-                text = s.name .. '   (' .. s.chance .. '%)',
-                textSize = 16,
-                textColor = C_WHITE,
-                textShadow = true,
-            },
-            events = {
-                mouseClick = async:callback(function() teach(s) end),
-            },
-        }
-    end
+    local list = C.itemList {
+        size = window.v2(inner.x, inner.y - BTN_ROW_H),
+        provider = TextItem:new(),
+        onItemClicked = function(item)
+            local spell = spellsById[item.id]
+            if spell then teach(spell) end
+        end,
+    }
+    list:setItems(data.items)
+    refs.list = list
 
-    local pageY = H - PAGE_BAR_H + 8
-    children[#children + 1] = {
-        type = ui.TYPE.Text,
-        props = { position = v2(PAD, pageY), size = v2(60, 24), autoSize = false, text = '<', textSize = 18, textColor = C_GOLD, textShadow = true },
-        events = { mouseClick = async:callback(function()
-            if offset > 0 then
-                offset = math.max(0, offset - rowsPerPage)
-                close()
-                build()
-            end
-        end) },
+    local bClose = C.textButton {
+        text = t('close'), width = 100,
+        onClick = function() window.close(WND_ID) end,
     }
-    children[#children + 1] = {
-        type = ui.TYPE.Text,
-        props = { position = v2(W - PAD - 60, pageY), size = v2(60, 24), autoSize = false, text = '>', textSize = 18, textColor = C_GOLD, textShadow = true },
-        events = { mouseClick = async:callback(function()
-            if offset + rowsPerPage < #spells then
-                offset = math.min(#spells - rowsPerPage, offset + rowsPerPage)
-                close()
-                build()
-            end
-        end) },
-    }
-    children[#children + 1] = {
-        type = ui.TYPE.Text,
-        props = { position = v2(W / 2 - 50, pageY), size = v2(100, 24), autoSize = false, text = t('close'), textSize = 16, textColor = C_GOLD, textShadow = true },
-        events = { mouseClick = async:callback(function() close() end) },
-    }
+    bClose:updateProps { position = window.v2(inner.x - 108, inner.y - BTN_ROW_H + 8) }
 
-    element = ui.create {
-        layer = 'Windows',
-        type = ui.TYPE.Container,
-        props = {
-            relativePosition = v2(0.5, 0.5),
-            anchor = v2(0.5, 0.5),
-            size = v2(W, H),
-        },
-        content = ui.content(children),
-    }
+    wnd:setContent(ui.content { list.element, bClose.element })
+end
+
+function Handler:onClosed()
+    refs = {}
+end
+
+-- Controller scrolling target (right stick).
+function Handler:getFocusedScrollable()
+    return refs.list
 end
 
 --- Open the teach-spell list for a companion (from the topic's DialogueResponse).
 function M.open(actor)
-    close()
     npcId = rid(actor.recordId)
     local rec = types.NPC.record(actor)
     npcName = rec and rec.name or actor.recordId
-    spells = eligibleSpells(actor)
-    offset = 0
-    if #spells == 0 then
+
+    spellsById = {}
+    local items = {}
+    for _, s in ipairs(eligibleSpells(actor)) do
+        spellsById[s.id] = s
+        items[#items + 1] = { id = s.id, text = s.name .. ' (' .. s.chance .. '%)' }
+    end
+
+    if #items == 0 then
         ui.showMessage(t('teach_none'), { showInDialogue = true })
         return
     end
-    build()
+    if not (window.available() and TextItem) then
+        ui.showMessage(t('no_toolkit'))
+        return
+    end
+    window.register(WND_ID, t('teach_title', { npc = npcName }), W, H, Handler)
+    window.open(WND_ID, { items = items })
 end
 
 function M.close()
-    close()
+    window.close(WND_ID)
 end
 
 return M

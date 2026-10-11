@@ -29,6 +29,14 @@ stats — no hardcoded vanilla values. See [DESIGN.md](DESIGN.md) for design and
 - OpenMW 0.52+ (tested against master-era Lua bindings; `openmw.types` record
   access, `world.createRecord`, local-script engine handlers)
 - Morrowind (vanilla skill set; mod-added skills are omitted from reports)
+- [OpenMW-UIToolkit](https://github.com/EnderWiggin/OpenMW-UIToolkit) — the
+  teach-spell list and fund-training confirm windows are toolkit windows so
+  they match the base-game styling. Install it as a sibling Data Files entry.
+  Without it those two windows are disabled (an in-game notice is shown); the
+  rest of the mod still works.
+- Follower Detection Util (optional) — source of follower status for gating
+  the dialogue topics. Without it the gate falls back to each NPC's own
+  `companion` local variable.
 
 ## Installation
 

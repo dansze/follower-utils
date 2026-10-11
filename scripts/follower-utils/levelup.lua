@@ -9,18 +9,14 @@
 local core = require('openmw.core')
 local types = require('openmw.types')
 local ui = require('openmw.ui')
-local util = require('openmw.util')
-local async = require('openmw.async')
 local selfObj = require('openmw.self')
 
 local barter = require('scripts.follower-utils.barter')
+local window = require('scripts.follower-utils.shared.window')
 
 local t = core.l10n('FollowerUtils', 'en')
 
 local M = {}
-
-local C_GOLD = util.color.rgb(0.76, 0.7, 0.5)
-local C_WHITE = util.color.rgb(0.96, 0.96, 0.9)
 
 -- Personality AI setting is not exposed to Lua; vanilla default for NPCs/PC.
 local PERSONALITY_DEFAULT = 40
@@ -94,27 +90,21 @@ function M.price(npc)
 end
 
 -- ---------------------------------------------------------------------------
--- Confirm window (same plain ui.create pattern as teach.lua).
+-- Confirm window: an OpenMW-UIToolkit window (themed title bar/background,
+-- real buttons). Opens over the active conversation.
 -- ---------------------------------------------------------------------------
 
-local element
+local WND_ID = 'FollowerUtilsTrain'
+local W, H = 420, 180
+
 local npcId
 local npcName
 local price
 
-local function v2(x, y)
-    return util.vector2(x or 0, y or 0)
-end
-
-local function close()
-    if element then
-        element:destroy()
-    end
-    element = nil
-end
+local Handler = (window.WindowHandler and window.Class(window.WindowHandler)) or {}
 
 local function fund()
-    close()
+    window.close(WND_ID)
     local gold = types.Actor.getBarterGold(selfObj)
     if gold < price then
         ui.showMessage(t('train_no_gold', { cost = price }))
@@ -125,54 +115,68 @@ local function fund()
     ui.showMessage(t('trained', { npc = npcName, cost = price }))
 end
 
-local function build()
-    local W, H = 420, 180
-    local children = {
-        {
+function Handler:onOpened(wnd, data)
+    local TK = require('openmw.interfaces').UIToolkit
+    local C = TK.Components
+    local Colors = TK.getTheme().Colors
+    local inner = wnd:getInnerSize()
+
+    local function label(str, y, h, size, color)
+        return ui.create {
             type = ui.TYPE.Text,
-            props = { position = v2(16, 16), size = v2(W - 32, 40), autoSize = false, text = t('train_confirm', { npc = npcName }), textSize = 18, textColor = C_GOLD, textShadow = true },
-        },
-        {
-            type = ui.TYPE.Text,
-            props = { position = v2(16, 56), size = v2(W - 32, 30), autoSize = false, text = t('train_cost', { cost = price }), textSize = 16, textColor = C_WHITE, textShadow = true },
-        },
-        {
-            type = ui.TYPE.Text,
-            props = { position = v2(W / 2 - 90, H - 48), size = v2(90, 28), autoSize = false, text = t('fund'), textSize = 16, textColor = C_GOLD, textShadow = true },
-            events = { mouseClick = async:callback(function() fund() end) },
-        },
-        {
-            type = ui.TYPE.Text,
-            props = { position = v2(W / 2 + 0, H - 48), size = v2(90, 28), autoSize = false, text = t('cancel'), textSize = 16, textColor = C_GOLD, textShadow = true },
-            events = { mouseClick = async:callback(function() close() end) },
-        },
+            props = {
+                position = window.v2(16, y),
+                size = window.v2(inner.x - 32, h),
+                autoSize = false,
+                text = str,
+                textSize = size,
+                textColor = color,
+                textShadow = true,
+            },
+        }
+    end
+
+    local bFund = C.textButton {
+        text = t('fund'), width = 90,
+        onClick = function() fund() end,
     }
-    element = ui.create {
-        layer = 'Windows',
-        type = ui.TYPE.Container,
-        props = { relativePosition = v2(0.5, 0.5), anchor = v2(0.5, 0.5), size = v2(W, H) },
-        content = ui.content(children),
+    local bCancel = C.textButton {
+        text = t('cancel'), width = 90,
+        onClick = function() window.close(WND_ID) end,
     }
+    bFund:updateProps { position = window.v2(inner.x / 2 - 95, inner.y - 44) }
+    bCancel:updateProps { position = window.v2(inner.x / 2 + 5, inner.y - 44) }
+
+    wnd:setContent(ui.content {
+        label(t('train_confirm', { npc = data.npc }), 12, 30, 17, Colors.HEADER),
+        label(t('train_cost', { cost = data.price }), 46, 26, 15, Colors.DEFAULT),
+        bFund.element,
+        bCancel.element,
+    })
 end
 
 --- Open the confirm dialog (from the topic's DialogueResponse).
 function M.open(actor)
-    close()
     local npcLevel = types.Actor.stats.level(actor).current
     local pcLevel = types.Actor.stats.level(selfObj).current
     if npcLevel >= pcLevel then
         ui.showMessage(t('train_too_high', { npc = actor.recordId }), { showInDialogue = true })
         return
     end
+    if not window.available() then
+        ui.showMessage(t('no_toolkit'))
+        return
+    end
     local rec = types.NPC.record(actor)
     npcId = rid(actor.recordId)
     npcName = rec and rec.name or actor.recordId
     price = M.price(actor)
-    build()
+    window.register(WND_ID, t('train_window'), W, H, Handler)
+    window.open(WND_ID, { npc = npcName, price = price })
 end
 
 function M.close()
-    close()
+    window.close(WND_ID)
 end
 
 return M
