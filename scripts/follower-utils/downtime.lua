@@ -208,7 +208,7 @@ end
 -- so a small-magnitude long-duration potion can match a big short one. Ties
 -- prefer fewer total effects. Cost = POTIONS_COST of the record's value —
 -- the price tracks the potion actually delivered.
-local function resolveStockPotion(effectId, x, fMag, fDur)
+local function resolveStockPotion(effectId, x, fMag, fDur, singleOnly)
     local meff = effectRecord(effectId)
     if not (meff and meff.baseCost and meff.baseCost > 0) then return nil end
     local expMag, expDur = alchemyPlan.magDur(x, meff.baseCost, fMag, fDur)
@@ -217,16 +217,19 @@ local function resolveStockPotion(effectId, x, fMag, fDur)
 
     local bestId, bestRec, bestDiff, bestN
     for _, rec in ipairs(types.Potion.records) do
+        local effects = rec.effects or {}
         local n = 0
-        for _, e in pairs(rec.effects or {}) do
-            n = n + 1
-            if tostring(e.id):lower() == effectId then
-                local lo, hi = e.magnitudeMin or 0, e.magnitudeMax or 0
-                local mag = lo + (hi - lo) / 2
-                local total = mag * (e.duration or 0)
-                local diff = math.abs(total - expectedTotal)
-                if not bestId or diff < bestDiff or (diff == bestDiff and n < bestN) then
-                    bestId, bestRec, bestDiff, bestN = tostring(rec.id):lower(), rec, diff, n
+        for _ in pairs(effects) do n = n + 1 end
+        if not (singleOnly and n > 1) then
+            for _, e in pairs(effects) do
+                if tostring(e.id):lower() == effectId then
+                    local lo, hi = e.magnitudeMin or 0, e.magnitudeMax or 0
+                    local mag = lo + (hi - lo) / 2
+                    local total = mag * (e.duration or 0)
+                    local diff = math.abs(total - expectedTotal)
+                    if not bestId or diff < bestDiff or (diff == bestDiff and n < bestN) then
+                        bestId, bestRec, bestDiff, bestN = tostring(rec.id):lower(), rec, diff, n
+                    end
                 end
             end
         end
@@ -276,6 +279,7 @@ local function doAlchemy(brewers, followers, hours)
             skillValue(npc, 'alchemy'), attrValue(npc, 'intelligence'), attrValue(npc, 'luck'),
             apparatusQuality(npc), fStr)
         local tier, qty = alchemyPlan.tier(x)
+        local singleOnly = SETTINGS.get(SETTINGS.singleEffectPotions)
 
         local eligible, stocks = {}, {}
         for _, m in ipairs(members) do
@@ -311,7 +315,7 @@ local function doAlchemy(brewers, followers, hours)
             -- expected total effect; cost follows the delivered record's value.
             local potions = {}
             for _, o in ipairs(orders) do
-                local recId, cost = resolveStockPotion(o.effect, x, fMag, fDur)
+                local recId, cost = resolveStockPotion(o.effect, x, fMag, fDur, singleOnly)
                 if recId then
                     potions[#potions + 1] = {
                         effectId = o.effect,

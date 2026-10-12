@@ -12,6 +12,7 @@ local M = {
     repairThreshold = 'RepairThreshold',
     repairsPerHour = 'RepairsPerHour',
     potionsPerHour = 'PotionsPerHour',
+    singleEffectPotions = 'SingleEffectPotions',
 }
 
 -- Defaults are also the Settings UI defaults (registered by player.lua).
@@ -19,6 +20,7 @@ M.defaults = {
     [M.repairThreshold] = 0.9, -- repair items below this fraction of max
     [M.repairsPerHour] = 2, -- ops per hour of downtime; 0 = unlimited
     [M.potionsPerHour] = 1, -- potions per hour of downtime; 0 = unlimited
+    [M.singleEffectPotions] = true, -- only brew single-effect stock potions
 }
 
 -- Settings array for I.Settings.registerGroup (player.lua).
@@ -46,6 +48,13 @@ M.entries = {
         description = 'Downtime potions brewed per hour (0 = unlimited).',
         default = M.defaults[M.potionsPerHour],
         argument = { integer = true, min = 0 },
+    },
+    {
+        key = M.singleEffectPotions,
+        renderer = 'checkbox',
+        name = 'Single-Effect Potions Only',
+        description = 'Limit downtime brewing to stock potions that carry exactly one effect.',
+        default = M.defaults[M.singleEffectPotions],
     },
 }
 
