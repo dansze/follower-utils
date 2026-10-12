@@ -12,7 +12,10 @@ local ui = require('openmw.ui')
 local selfObj = require('openmw.self')
 
 local barter = require('scripts.follower-utils.barter')
+local stats = require('scripts.follower-utils.stats')
 local window = require('scripts.follower-utils.shared.window')
+local grid = require('scripts.follower-utils.shared.statgrid')
+local VD = require('scripts.follower-utils.shared.vanilla-data')
 
 local t = core.l10n('FollowerUtils', 'en')
 
@@ -90,12 +93,15 @@ function M.price(npc)
 end
 
 -- ---------------------------------------------------------------------------
--- Confirm window: an OpenMW-UIToolkit window (themed title bar/background,
--- real buttons). Opens over the active conversation.
+-- Confirm window: same four-column layout as the stats window, but each row
+-- shows current / projected-after-training values (the ratio method the mod
+-- applies). Opens over the active conversation.
 -- ---------------------------------------------------------------------------
 
-local WND_ID = 'FollowerUtilsTrain'
-local W, H = 420, 180
+-- V2: the toolkit persists each window's last size per id and restores it
+-- over the registered size (components/window.lua), so a layout change needs
+-- a fresh id to escape the old 420x180 saved by previous builds.
+local WND_ID = 'FollowerUtilsTrainV2'
 
 local npcId
 local npcName
@@ -115,27 +121,59 @@ local function fund()
     ui.showMessage(t('trained', { npc = npcName, cost = price }))
 end
 
-function Handler:onOpened(wnd, data)
+function Handler:onOpened(wnd, d)
     local TK = require('openmw.interfaces').UIToolkit
     local C = TK.Components
     local Colors = TK.getTheme().Colors
     local inner = wnd:getInnerSize()
+    local data = d.stats
 
-    local function label(str, y, h, size, color)
-        return ui.create {
-            type = ui.TYPE.Text,
-            props = {
-                position = window.v2(16, y),
-                size = window.v2(inner.x - 32, h),
-                autoSize = false,
-                text = str,
-                textSize = size,
-                textColor = color,
-                textShadow = true,
-            },
-        }
+    local content = {}
+    local function add(el) content[#content + 1] = el end
+
+    local columns, colW = grid.columns(inner)
+
+    -- Header: name, level, race, class.
+    add(grid.label(inner, grid.HEAD_Y, t('report_header', {
+        name = data.name, level = data.level, race = data.race, class = data.class,
+        autocalc = data.isAutocalc and 'yes' or 'no',
+    }), 15, Colors.HEADER))
+
+    -- Cost row.
+    add(grid.label(inner, grid.INFO_Y, t('train_cost', { cost = d.price }), 14, Colors.DEFAULT))
+
+    -- Column headers (same titles as the stats window).
+    local titles = { t('stats_col_attributes'), t('stats_col_combat'), t('stats_col_magic'), t('stats_col_stealth') }
+    for i, col in ipairs(columns) do
+        add(grid.label(inner, grid.COLHEAD_Y, titles[i], 14, Colors.HEADER, col.x, colW))
     end
 
+    local function addRow(colIdx, y, name, valStr)
+        local n, v = grid.row(columns[colIdx].x, y, name, valStr, Colors.DEFAULT, colW)
+        add(n)
+        add(v)
+    end
+
+    -- Column 1: level (current -> next) + attributes.
+    local y = grid.ROWS_Y
+    addRow(1, y, t('stats_level'), data.level .. ' / ' .. (data.level + 1))
+    y = y + grid.ROW_H
+    for _, a in ipairs(data.attributes) do
+        addRow(1, y, t('stat_name_' .. a.id), a.cur == a.next and tostring(a.cur) or (a.cur .. ' / ' .. a.next))
+        y = y + grid.ROW_H
+    end
+
+    -- Columns 2-4: skills by specialization.
+    for i, spec in ipairs(VD.SPECS) do
+        y = grid.ROWS_Y
+        for _, s in ipairs(data.skills[spec]) do
+            addRow(i + 1, y, t('stat_name_' .. s.id), s.cur == s.next and tostring(s.cur) or (s.cur .. ' / ' .. s.next))
+            y = y + grid.ROW_H
+        end
+    end
+
+    -- Legend + confirm buttons, anchored to the bottom of the body.
+    add(grid.label(inner, inner.y - 58, t('train_legend'), 12, Colors.DEFAULT))
     local bFund = C.textButton {
         text = t('fund'), width = 90,
         onClick = function() fund() end,
@@ -146,13 +184,10 @@ function Handler:onOpened(wnd, data)
     }
     bFund:updateProps { position = window.v2(inner.x / 2 - 95, inner.y - 44) }
     bCancel:updateProps { position = window.v2(inner.x / 2 + 5, inner.y - 44) }
+    add(bFund.element)
+    add(bCancel.element)
 
-    wnd:setContent(ui.content {
-        label(t('train_confirm', { npc = data.npc }), 12, 30, 17, Colors.HEADER),
-        label(t('train_cost', { cost = data.price }), 46, 26, 15, Colors.DEFAULT),
-        bFund.element,
-        bCancel.element,
-    })
+    wnd:setContent(ui.content(content))
 end
 
 --- Open the confirm dialog (from the topic's DialogueResponse).
@@ -171,12 +206,16 @@ function M.open(actor)
         ui.showMessage(t('no_toolkit'))
         return
     end
-    local rec = types.NPC.record(actor)
+    local data = stats.gatherNext(actor)
+    if not data then
+        ui.showMessage(t('no_data'))
+        return
+    end
     npcId = rid(actor.recordId)
-    npcName = rec and rec.name or actor.recordId
+    npcName = data.name
     price = M.price(actor)
-    window.register(WND_ID, t('train_window'), W, H, Handler)
-    window.open(WND_ID, { npc = npcName, price = price })
+    window.register(WND_ID, data.name, grid.W, grid.H, Handler)
+    window.open(WND_ID, { stats = data, price = price })
 end
 
 function M.close()

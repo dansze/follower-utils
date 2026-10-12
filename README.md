@@ -2,11 +2,10 @@
 
 OpenMW Lua mod that makes your companions useful. Features:
 
-- **Follower Stats** — dialogue topic: the NPC recites their auto-calculated
-  stats (what the CS *Autocalculate* checkbox would produce) and flags any
-  difference from their actual base stats.
-- **Inspect** — dialogue topic: full stat sheet (attributes, vitals, skills,
-  birthsign, faction).
+- **Stats** — dialogue topic (*tell me about yourself*): opens a themed
+  window with the companion's level, attributes and combat/magic/stealth
+  skills; values that differ from the auto-calc expectation (what the CS
+  *Autocalculate* checkbox would produce) are highlighted.
 - **Teach Spells** — dialogue topic: pick a spell you know; the follower learns
   it if they have ≥50% cast chance with their live stats.
 - **Level Up** — dialogue topic (*fund their training*): pay 10× the average
@@ -67,16 +66,14 @@ PLAYER script (GLOBAL reports via an event carrying text or an l10n key).
 
 ### The ESP (static, no scripting)
 
-`FollowerUtils.esp` defines four dialogue topics: *Follower Stats*,
-*Tell me about yourself*, *Teach me a spell*, *Fund my training*. The stats
-topic has a fallback; the feature topics are single INFOs gated on
-`Local companion >= 1` (no fallback — they simply don't appear for
+`FollowerUtils.esp` defines three dialogue topics: *Tell me about yourself*,
+*Teach me a spell*, *Fund my training*. Each is a single INFO gated on global
+`FUFollowerTarget >= 1` (no fallback — they simply don't appear for
 non-companions):
 
 | INFO record | Condition | Result |
 |---|---|---|
-| `FollowerStatsInfo` / `FollowerUtilsInspect` / `FollowerUtilsTeach` / `FollowerUtilsTrain` | `Local companion >= 1` | Fires the Lua handler |
-| `FollowerStatsRefusal` | *(none — fallback for the stats topic)* | Static "I am not your companion." line |
+| `FollowerUtilsInspect` / `FollowerUtilsTeach` / `FollowerUtilsTrain` | `Global FUFollowerTarget >= 1` | Fires the Lua handler |
 
 Companion detection deliberately lives in the ESP condition, not Lua: local
 script variables are not readable from the PLAYER context.

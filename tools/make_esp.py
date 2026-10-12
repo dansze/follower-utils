@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Generate FollowerUtils.esp — a minimal TES3 (Morrowind-era) content file.
 
-Creates four dialogue topics:
-  * "Follower Stats" — two responses: FollowerStatsInfo (condition global
-    `FUFollowerTarget >= 1`, triggers the auto-calc stats report) and
-    FollowerStatsRefusal (unconditional fallback).
+Creates three dialogue topics:
   * "Tell me about yourself" / "Teach me a spell" / "Fund my training" — one
     response each, gated on global `FUFollowerTarget >= 1` with no fallback.
   * GLOB record `FUFollowerTarget` (short, 0) — runtime gate toggled by the
@@ -23,12 +20,6 @@ import struct
 
 # Runtime gate: 1 while the player is talking to a detected follower.
 GLOBAL_ID = "FUFollowerTarget"
-
-TOPIC_ID = "Follower Stats"
-INFO_REPORT = "FollowerStatsInfo"
-INFO_REFUSAL = "FollowerStatsRefusal"
-REPORT_TEXT = "You ask me about my abilities."
-REFUSAL_TEXT = "I am not your companion."
 
 # New feature topics: (topic text, INFO id, NPC line). Each is a single INFO
 # gated on global FUFollowerTarget Ge 1, no fallback — the topic only shows
@@ -82,7 +73,7 @@ def glob_record():
 
 def build(master, master_size):
     data12 = struct.pack("<iibbbx", 0, 0, -1, -1, -1)  # type=0, disp=0, rank/gender/pcrank=-1
-    n_records = 1 + 1 + 2 + len(FEATURE_TOPICS) * 2 + 1  # TES3 + DIAL_ + 2x INFO + per topic + GLOB
+    n_records = 1 + len(FEATURE_TOPICS) * 2 + 1  # TES3 + per topic (DIAL+INFO) + GLOB
 
     # --- TES3 header record: HEDR + MAST/DATA ---
     hedr = struct.pack("<fI", 1.6, 0)  # version, type (0=ESP, 1=ESM)
@@ -92,31 +83,7 @@ def build(master, master_size):
     # MAST DATA is 8 bytes in vanilla-format files (u32 size + u32 zero)
     tes3 = record("TES3", sub("HEDR", hedr), sub("MAST", s(master)), sub("DATA", struct.pack("<II", master_size, 0)))
 
-    # --- DIAL_: "Follower Stats" topic, type 0 ---
-    dial = record("DIAL", sub("NAME", s(TOPIC_ID)), sub("DATA", b"\x00"))
-
-    # --- INFO: report, gated on Local companion >= 1 ---
-    info_report = record(
-        "INFO",
-        sub("INAM", s(INFO_REPORT)),
-        sub("PNAM", s(TOPIC_ID)),
-        sub("NNAM", s(INFO_REFUSAL)),
-        sub("DATA", data12),
-        sub("NAME", s(REPORT_TEXT)),
-        target_condition(),
-    )
-
-    # --- INFO: refusal, unconditional fallback ---
-    info_refusal = record(
-        "INFO",
-        sub("INAM", s(INFO_REFUSAL)),
-        sub("PNAM", s(TOPIC_ID)),
-        sub("NNAM", b"\x00"),  # end of chain
-        sub("DATA", data12),
-        sub("NAME", s(REFUSAL_TEXT)),
-    )
-
-    out = tes3 + dial + info_report + info_refusal
+    out = tes3
     for topic, info_id, text in FEATURE_TOPICS:
         out += record("DIAL", sub("NAME", s(topic)), sub("DATA", b"\x00"))
         out += record(
@@ -154,19 +121,16 @@ def verify(blob):
         off = end
 
     n = len(FEATURE_TOPICS)
-    expected = ["TES3", "DIAL", "INFO", "INFO"] + [x for _ in FEATURE_TOPICS for x in ("DIAL", "INFO")] + ["GLOB"]
+    expected = ["TES3"] + [x for _ in FEATURE_TOPICS for x in ("DIAL", "INFO")] + ["GLOB"]
     assert [r[0] for r in recs] == expected, recs
-    assert recs[1][1] == ["NAME", "DATA"]
-    assert recs[2][1] == ["INAM", "PNAM", "NNAM", "DATA", "NAME", "SCVR", "INTV"]
-    assert recs[3][1] == ["INAM", "PNAM", "NNAM", "DATA", "NAME"]
     for k in range(n):
-        assert recs[4 + 2 * k][1] == ["NAME", "DATA"]
-        assert recs[5 + 2 * k][1] == ["INAM", "PNAM", "NNAM", "DATA", "NAME", "SCVR", "INTV"]
+        assert recs[1 + 2 * k][1] == ["NAME", "DATA"]
+        assert recs[2 + 2 * k][1] == ["INAM", "PNAM", "NNAM", "DATA", "NAME", "SCVR", "INTV"]
     # HEDR record count matches (subheader 8 + version 4 + type 4 + name 32 + desc 256)
     assert struct.unpack_from("<I", blob, blob.find(b"HEDR") + 8 + 4 + 4 + 32 + 256)[0] == len(recs)
     # SCVR rule + INTV value sanity: rule then INTV 4CC + u32 size + i32 value
     rule = b"02sX3" + GLOBAL_ID.encode("ascii")
-    assert blob.count(rule) == n + 1, "missing target condition rules"
+    assert blob.count(rule) == n, "missing target condition rules"
     i = blob.find(rule)
     assert blob[i + len(rule) : i + len(rule) + 4] == b"INTV", "INTV must follow the SCVR rule"
     assert struct.unpack_from("<i", blob, i + len(rule) + 8)[0] == 1, "INTV value must be 1"

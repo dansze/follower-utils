@@ -18,6 +18,7 @@ local I = require('openmw.interfaces')
 local barter = require('scripts.follower-utils.barter')
 local repairApply = require('scripts.follower-utils.repair-apply')
 local SETTINGS = require('scripts.follower-utils.shared.settings')
+local fduList = require('scripts.follower-utils.shared.followers')
 
 -- ---------------------------------------------------------------------------
 -- Dialogue topic gate.
@@ -46,6 +47,15 @@ local function setGate(on)
     end
 end
 
+--- Fallback detection primitive: the NPC's own `companion` MWScript local.
+local function companionFollowers(obj)
+    local ok, script = pcall(function() return world.mwscript.getLocalScript(obj) end)
+    if ok and script then
+        return (script.variables['companion'] or 0) >= 1
+    end
+    return false
+end
+
 --- True if FDU reports obj as following the player. Falls back to the NPC's
 -- own `companion` local when Follower Detection Util is not installed.
 local function isDetectedFollower(obj)
@@ -54,11 +64,22 @@ local function isDetectedFollower(obj)
         local st = fdu.getFollowerList()[obj.id]
         return (st ~= nil) and st.followsPlayer or false
     end
-    local ok, script = pcall(function() return world.mwscript.getLocalScript(obj) end)
-    if ok and script then
-        return (script.variables['companion'] or 0) >= 1
+    return companionFollowers(obj)
+end
+
+--- All NPCs in the scene whose `companion` local marks them as followers.
+-- Exposed as the 'FollowerUtils' interface so other contexts (PLAYER) can
+-- fall back to it when FDU is absent — see shared/followers.lua. Must not
+-- call shared/followers itself (that would recurse into this interface).
+local function companionFollowersAll()
+    local out = {}
+    for _, obj in ipairs(world.activeActors) do
+        if types.NPC.objectIsInstance(obj) and not types.Actor.isDead(obj)
+            and companionFollowers(obj) then
+            out[#out + 1] = obj
+        end
     end
-    return false
+    return out
 end
 
 local engineHandlers = {
@@ -243,18 +264,9 @@ local handlers = {
         }
 
         -- DESIGN: followers repair THEIR gear (the player uses the vanilla
-        -- merchant window). Members = companions in the scene.
-        local members = {}
-        for _, obj in ipairs(world.activeActors) do
-            if obj ~= player and types.NPC.objectIsInstance(obj) and not types.Actor.isDead(obj) then
-                for _, f in ipairs(types.NPC.getFactions(obj)) do
-                    if tostring(f):lower() == 'companion' then
-                        members[#members + 1] = obj
-                        break
-                    end
-                end
-            end
-        end
+        -- merchant window). Members = companions in the scene, detected the
+        -- same way as the dialogue gate (FDU, companion-local fallback).
+        local members = fduList.list()
 
         if #members == 0 then return end
 
@@ -283,4 +295,11 @@ local handlers = {
     end,
 }
 
-return { eventHandlers = handlers, engineHandlers = engineHandlers }
+return {
+    eventHandlers = handlers,
+    engineHandlers = engineHandlers,
+    interfaceName = 'FollowerUtils',
+    interface = {
+        getFollowers = companionFollowersAll,
+    },
+}

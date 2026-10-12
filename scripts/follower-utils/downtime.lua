@@ -13,13 +13,13 @@
 local core = require('openmw.core')
 local types = require('openmw.types')
 local ui = require('openmw.ui')
-local nearby = require('openmw.nearby')
 local selfObj = require('openmw.self')
 
 local repairPlan = require('scripts.follower-utils.repair-plan')
 local repairApply = require('scripts.follower-utils.repair-apply')
 local alchemyPlan = require('scripts.follower-utils.alchemy-plan')
 local SETTINGS = require('scripts.follower-utils.shared.settings')
+local fduList = require('scripts.follower-utils.shared.followers')
 
 local t = core.l10n('FollowerUtils', 'en')
 
@@ -54,21 +54,11 @@ local function attrValue(actor, id)
     return fn and fn(actor).modified or 0
 end
 
---- Followers = NPCs in the scene who belong to the Companion faction (the
--- same gate the mod's dialogue topics use).
+--- Followers, detected the same way as the dialogue topics (FDU first,
+-- companion-local fallback — see shared/followers.lua). The old Companion-
+-- faction scan never matched: vanilla Morrowind followers are in no faction.
 local function findFollowers()
-    local out = {}
-    for _, actor in ipairs(nearby.actors) do
-        if types.NPC.objectIsInstance(actor) and not types.Actor.isDead(actor) then
-            for _, f in ipairs(types.NPC.getFactions(actor)) do
-                if tostring(f):lower() == 'companion' then
-                    out[#out + 1] = actor
-                    break
-                end
-            end
-        end
-    end
-    return out
+    return fduList.list()
 end
 
 --- Party damaged items: { id=, owner=, cond=, max= }.

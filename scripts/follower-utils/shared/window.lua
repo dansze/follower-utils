@@ -29,6 +29,11 @@ M.WindowHandler = okWh and WindowHandler or nil
 
 --- Fixed-size, centered window. Re-registering re-titles the window, so
 -- callers may register with a per-target title right before open().
+--
+-- Note: the toolkit persists each window's last size/position per id and
+-- restores them OVER the registered values on next open. Changing a window's
+-- size therefore requires bumping its id (e.g. '...V2'), or old saves keep
+-- forcing the stale size.
 function M.register(id, title, w, h, handler)
     local WM = interfaces.UIToolkit.WindowManager
     local size = M.v2(w, h)
