@@ -32,8 +32,6 @@ local POTIONS_COST = 0.5 -- fraction of vanilla base cost
 local POTION_STOCK = 10 -- stock maintained per member per effect type
 
 local EFFECT_IDS = { 'restorehealth', 'restoremagicka', 'restorefatigue' }
-local EFFECT_NAMES = { restorehealth = 'Health', restoremagicka = 'Magicka', restorefatigue = 'Fatigue' }
-local TIER_WORDS = { cheap = 'Cheap', standard = 'Standard', quality = 'Quality', exclusive = 'Exclusive' }
 
 -- Tolerant stat accessor lookup (keys may be ESM-case or lowercase depending on build).
 local function statFn(tbl, id)
@@ -170,7 +168,10 @@ local function magicSkillIds()
 end
 
 local function hasMagicMajor(actor, magicSkills)
-    local cls = types.NPC.classes.record(types.NPC.getClass(actor))
+    -- No NPC.getClass in current builds; the record carries the class id.
+    local rec = types.NPC.record(actor)
+    if not rec then return false end
+    local cls = types.NPC.classes.record(rec.class)
     if not cls then return false end
     for _, sid in pairs(cls.majorSkills or {}) do
         if magicSkills[tostring(sid):lower()] then
@@ -178,6 +179,62 @@ local function hasMagicMajor(actor, magicSkills)
         end
     end
     return false
+end
+
+-- Effect record lookup differs between builds: current builds expose a
+-- string-keyed `core.magic.effects.records` map (no .record fn).
+local function effectRecord(id)
+    local fx = core.magic and core.magic.effects
+    if not fx then return nil end
+    if fx.record then
+        local ok, r = pcall(fx.record, id)
+        if ok then return r end
+    end
+    if fx.records then
+        local r = fx.records[id]
+        if r then return r end
+        -- Keys may be enum values rather than raw ids on some builds.
+        for _, rec in pairs(fx.records) do
+            if rec.id == id then return rec end
+        end
+    end
+    return nil
+end
+
+--- Pick the stock potion whose total effect (magnitude x duration of the
+-- target effect) is closest to what a brewer of strength x would produce
+-- (vanilla magDur formula). Total effect rather than magnitude alone: stock
+-- potions usually run much shorter than the alchemy formula's balance point,
+-- so a small-magnitude long-duration potion can match a big short one. Ties
+-- prefer fewer total effects. Cost = POTIONS_COST of the record's value —
+-- the price tracks the potion actually delivered.
+local function resolveStockPotion(effectId, x, fMag, fDur)
+    local meff = effectRecord(effectId)
+    if not (meff and meff.baseCost and meff.baseCost > 0) then return nil end
+    local expMag, expDur = alchemyPlan.magDur(x, meff.baseCost, fMag, fDur)
+    if expMag <= 0 or expDur <= 0 then return nil end
+    local expectedTotal = expMag * expDur
+
+    local bestId, bestRec, bestDiff, bestN
+    for _, rec in ipairs(types.Potion.records) do
+        local n = 0
+        for _, e in pairs(rec.effects or {}) do
+            n = n + 1
+            if tostring(e.id):lower() == effectId then
+                local lo, hi = e.magnitudeMin or 0, e.magnitudeMax or 0
+                local mag = lo + (hi - lo) / 2
+                local total = mag * (e.duration or 0)
+                local diff = math.abs(total - expectedTotal)
+                if not bestId or diff < bestDiff or (diff == bestDiff and n < bestN) then
+                    bestId, bestRec, bestDiff, bestN = tostring(rec.id):lower(), rec, diff, n
+                end
+            end
+        end
+    end
+    if not bestId then return nil end
+    local cost = math.floor((bestRec.value or 0) * POTIONS_COST)
+    if cost <= 0 then return nil end
+    return bestId, cost
 end
 
 --- Count this member's potions carrying the given effect.
@@ -201,11 +258,10 @@ end
 local function doAlchemy(brewers, followers, hours)
     if #brewers == 0 then return end
 
-    local iAlch = core.getGMST('iAlchemyMod')
     local fStr = core.getGMST('fPotionStrengthMult')
     local fMag = core.getGMST('fPotionT1MagMult')
     local fDur = core.getGMST('fPotionT1DurMult')
-    if not (iAlch and fStr and fMag and fDur) or fMag == 0 or fDur == 0 then return end
+    if not (fStr and fMag and fDur) or fMag == 0 or fDur == 0 then return end
 
     local magicSkills = magicSkillIds()
 
@@ -234,6 +290,11 @@ local function doAlchemy(brewers, followers, hours)
             end
         end
 
+        -- DEBUG (remove once potion brewing is verified):
+        print('[FollowerUtils] alchemy brewer=' .. tostring(npc.recordId)
+            .. ' strength=' .. string.format('%.1f', x) .. ' tier=' .. tostring(tier)
+            .. ' qty=' .. tostring(qty))
+
         local orders = alchemyPlan.plan({
             budget = SETTINGS.get(SETTINGS.potionsPerHour) == 0
                 and math.huge or (SETTINGS.get(SETTINGS.potionsPerHour) * hours),
@@ -243,33 +304,54 @@ local function doAlchemy(brewers, followers, hours)
             eligible = eligible,
             stocks = stocks,
         })
+        -- DEBUG (remove once potion brewing is verified):
+        print('[FollowerUtils] alchemy orders=' .. #orders)
         if #orders > 0 then
-            -- Resolve magnitude/duration/value per effect via live records.
+            -- Resolve each order to the stock potion matching this brewer's
+            -- expected total effect; cost follows the delivered record's value.
             local potions = {}
             for _, o in ipairs(orders) do
-                local meff = core.magic.effects.record(o.effect)
-                if meff and meff.baseCost and meff.baseCost > 0 then
-                    local mag, dur = alchemyPlan.magDur(x, meff.baseCost, fMag, fDur)
-                    if mag > 0 and dur > 0 then
-                        potions[#potions + 1] = {
-                            effectId = o.effect,
-                            mag = mag,
-                            dur = dur,
-                            qty = o.qty,
-                            name = 'FollowerUtils ' .. TIER_WORDS[tier] .. ' Potion of ' .. EFFECT_NAMES[o.effect],
-                            visual = TIER_WORDS[tier],
-                            value = math.floor(iAlch * x), -- vanilla price; mod pays POTIONS_COST of it
-                            memberId = o.member == selfObj and 'player' or tostring(o.member.recordId):lower(),
-                        }
-                    end
+                local recId, cost = resolveStockPotion(o.effect, x, fMag, fDur)
+                if recId then
+                    potions[#potions + 1] = {
+                        effectId = o.effect,
+                        recordId = recId,
+                        qty = o.qty,
+                        memberId = o.member == selfObj and 'player' or tostring(o.member.recordId):lower(),
+                        cost = cost,
+                    }
                 end
             end
-            if #potions > 0 then
+            if #potions == 0 then
+                ui.showMessage(t('downtime_no_stock'))
+            else
+                -- Estimate what the maker can actually afford (same greedy rule
+                -- the global handler applies) for the result message.
+                local gold = types.Actor.getBarterGold(npc)
+                local brewed, spent, cheapest = 0, 0, nil
+                for _, p in ipairs(potions) do
+                    if not cheapest or p.cost < cheapest then cheapest = p.cost end
+                    local c = p.cost * p.qty
+                    if spent + c <= gold then
+                        brewed = brewed + p.qty
+                        spent = spent + c
+                    else
+                        break
+                    end
+                end
                 core.sendGlobalEvent('FollowerUtilsCraftPotions', {
                     makerId = tostring(npc.recordId):lower(),
-                    costPerPotion = alchemyPlan.cost(x, iAlch, POTIONS_COST),
                     potions = potions,
                 })
+                if brewed > 0 then
+                    ui.showMessage(t('downtime_potions', { n = brewed }))
+                else
+                    local rec = types.NPC.record(npc)
+                    ui.showMessage(t('downtime_no_gold', {
+                        npc = rec and rec.name or tostring(npc.recordId),
+                        cost = cheapest,
+                    }))
+                end
             end
         end
     end
@@ -278,6 +360,17 @@ end
 --- Entry point: called from player.lua on 'timePassed' (arg: hours).
 function M_onTimePassed(hours)
     local followers = findFollowers()
+    -- DEBUG (remove once downtime triggering is verified):
+    do
+        local parts = {}
+        for _, f in ipairs(followers) do
+            parts[#parts + 1] = string.format('%s arm=%d alc=%d tools=%d app=%d',
+                tostring(f.recordId), skillValue(f, 'armorer'), skillValue(f, 'alchemy'),
+                #repairTools(f), hasApparatus(f) and 1 or 0)
+        end
+        print('[FollowerUtils] downtime hours=' .. string.format('%.2f', hours)
+            .. ' followers=' .. #followers .. (next(parts) and (' | ' .. table.concat(parts, ' ; ')) or ''))
+    end
     if #followers == 0 then return end
 
     -- DESIGN: a follower does repair OR alchemy; larger skill margin wins.
@@ -298,6 +391,12 @@ function M_onTimePassed(hours)
         end
     end
 
+    -- DEBUG (remove once downtime triggering is verified):
+    print('[FollowerUtils] downtime repairers=' .. #repairers .. ' brewers=' .. #brewers)
+    if #repairers == 0 and #brewers == 0 then
+        ui.showMessage(t('downtime_none'))
+        return
+    end
     doRepair(repairers, followers, hours)
     doAlchemy(brewers, followers, hours)
 end

@@ -52,7 +52,11 @@ M.engineHandlers = {
         if dt > JUMP_SECONDS then
             passedHours = passedHours + dt / 3600
             accumulating = true
+            -- DEBUG (remove once downtime triggering is verified):
+            print('[FollowerUtils] timePassed jump: dt=' .. string.format('%.0f', dt) .. 's')
         elseif accumulating then
+            -- DEBUG (remove once downtime triggering is verified):
+            print('[FollowerUtils] timePassed emit: hours=' .. string.format('%.2f', passedHours))
             emit('timePassed', passedHours)
             passedHours, accumulating = 0, false
         end

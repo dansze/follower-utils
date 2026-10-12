@@ -2,7 +2,7 @@
 --
 -- Controller. Receives work orders from the PLAYER and NPC-local scripts via
 -- core.sendGlobalEvent and executes them. Owns the only global-only APIs
--- (world.createRecord / world.createObject, item moveInto). Stat, gold and
+-- (world.createObject, item moveInto). Stat, gold and
 -- item-condition mutations are forwarded to the affected actor's local script
 -- (npc-local.lua), which applies them on self — local-context modification is
 -- the safest path.
@@ -114,30 +114,6 @@ local function getPlayer()
     return nil
 end
 
---- Find-or-create the potion record. createRecordDraft has no id field (the
--- draft would keep a template's id and clobber it), so drafts are blank with
--- all fields set; world.createRecord assigns the id. Dedupe across sessions
--- by exact name — our names are deterministic.
-local function getPotionRecord(p)
-    for _, rec in ipairs(types.Potion.records) do
-        if rec.name == p.name then
-            return tostring(rec.id):lower()
-        end
-    end
-    local draft = types.Potion.createRecordDraft({
-        name = p.name,
-        model = 'm/misc_potion_' .. p.visual:lower() .. '_01.nif',
-        icon = 'm/tx_potion_' .. p.visual:lower() .. '_01.tga',
-        weight = 0.2,
-        value = p.value or 0,
-        effects = {
-            { id = p.effectId, range = 0, magnitudeMin = p.mag, magnitudeMax = p.mag, duration = p.dur },
-        },
-    })
-    local rec = world.createRecord(draft)
-    return tostring(rec.id):lower()
-end
-
 --- Player-visible message (rendered by player.lua via the 'FollowerUtilsMessage'
 -- local event on the player object). msg = { text=, opts= } or
 -- { key=l10nKey, args=table } — the PLAYER script owns l10n rendering.
@@ -186,47 +162,49 @@ local handlers = {
         end
     end,
 
-    -- Downtime alchemy: PLAYER planned the orders (tier, mag/dur from the
-    -- vanilla formula); here we do the global-only part: record creation,
-    -- item spawn, delivery. Affordability is checked against the maker's
-    -- barter gold (global may read it); payment goes to the maker's local
-    -- script (self mutation).
+    -- Downtime alchemy: PLAYER planned the orders and resolved each to an
+    -- existing stock potion record; here we do the global-only part: item
+    -- spawn + delivery into the member's inventory. Affordability is checked
+    -- against the maker's barter gold (global may read it); payment goes to
+    -- the maker's local script (self mutation).
     FollowerUtilsCraftPotions = function(data)
         local maker = findActor(data.makerId)
         if not maker then return end
 
-        local cost = data.costPerPotion or 0
-        if cost <= 0 then return end
-        local affordable = math.floor(types.Actor.getBarterGold(maker) / cost)
-        if affordable <= 0 then return end
+        local gold = types.Actor.getBarterGold(maker)
 
-        -- Take orders until the gold runs out (each physical potion costs `cost`).
+        -- Take orders until the gold runs out; costs are per delivered potion
+        -- (POTIONS_COST fraction of that record's value, set by the PLAYER).
         local picked, spent = {}, 0
         for _, p in ipairs(data.potions) do
-            if spent + p.qty <= affordable then
+            local c = (p.cost or 0) * p.qty
+            if c > 0 and spent + c <= gold then
                 picked[#picked + 1] = p
-                spent = spent + p.qty
+                spent = spent + c
             else
                 break
             end
         end
         if #picked == 0 then return end
 
+        -- DEBUG (remove once potion brewing is verified):
+        print('[FollowerUtils] craftPotions maker=' .. tostring(data.makerId)
+            .. ' gold=' .. tostring(gold) .. ' spent=' .. tostring(spent)
+            .. ' picked=' .. #picked .. ' of ' .. #data.potions)
+
         local made = 0
         for _, p in ipairs(picked) do
-            local recId = getPotionRecord(p)
-            if recId then
-                local dest = (p.memberId == 'player') and getPlayer() or findActor(p.memberId)
-                if dest then
-                    local item = world.createObject(recId, p.qty)
-                    item:moveInto(types.Actor.inventory(dest))
-                    made = made + p.qty
-                end
+            local dest = (p.memberId == 'player') and getPlayer() or findActor(p.memberId)
+            if dest then
+                -- Stock record: spawn straight into the member's inventory.
+                local item = world.createObject(p.recordId, p.qty)
+                item:moveInto(types.Actor.inventory(dest))
+                made = made + p.qty
             end
         end
 
         if made > 0 then
-            sendToActor(maker, 'fuPay', { amount = made * cost })
+            sendToActor(maker, 'fuPay', { amount = spent })
         end
     end,
 
