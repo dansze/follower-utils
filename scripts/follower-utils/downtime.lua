@@ -23,11 +23,9 @@ local fduList = require('scripts.follower-utils.shared.followers')
 
 local t = core.l10n('FollowerUtils', 'en')
 
--- User-tunable settings (repair threshold, ops/hour) live in shared/settings.lua,
--- registered in the engine's settings menu by global.lua; read live via SETTINGS.get.
-local MIN_ARMORER = 30
-
-local MIN_ALCHEMY = 30
+-- User-tunable settings (repair threshold, ops/hour, min skills) live in
+-- shared/settings.lua, registered in the engine's settings menu by player.lua;
+-- read live via SETTINGS.get.
 local POTIONS_COST = 0.5 -- fraction of vanilla base cost
 local POTION_STOCK = 10 -- stock maintained per member per effect type
 
@@ -378,12 +376,14 @@ function M_onTimePassed(hours)
     if #followers == 0 then return end
 
     -- DESIGN: a follower does repair OR alchemy; larger skill margin wins.
+    local minArmorer = SETTINGS.get(SETTINGS.minRepairSkill)
+    local minAlchemy = SETTINGS.get(SETTINGS.minAlchemySkill)
     local repairers, brewers = {}, {}
     for _, f in ipairs(followers) do
-        local canRepair = skillValue(f, 'armorer') >= MIN_ARMORER and #repairTools(f) > 0
-        local canBrew = skillValue(f, 'alchemy') >= MIN_ALCHEMY and hasApparatus(f)
+        local canRepair = skillValue(f, 'armorer') >= minArmorer and #repairTools(f) > 0
+        local canBrew = skillValue(f, 'alchemy') >= minAlchemy and hasApparatus(f)
         if canRepair and canBrew then
-            if (skillValue(f, 'armorer') - MIN_ARMORER) >= (skillValue(f, 'alchemy') - MIN_ALCHEMY) then
+            if (skillValue(f, 'armorer') - minArmorer) >= (skillValue(f, 'alchemy') - minAlchemy) then
                 repairers[#repairers + 1] = f
             else
                 brewers[#brewers + 1] = f

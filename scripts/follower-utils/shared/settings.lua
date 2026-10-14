@@ -13,6 +13,8 @@ local M = {
     repairsPerHour = 'RepairsPerHour',
     potionsPerHour = 'PotionsPerHour',
     singleEffectPotions = 'SingleEffectPotions',
+    minRepairSkill = 'MinRepairSkill',
+    minAlchemySkill = 'MinAlchemySkill',
 }
 
 -- Defaults are also the Settings UI defaults (registered by player.lua).
@@ -21,6 +23,8 @@ M.defaults = {
     [M.repairsPerHour] = 2, -- ops per hour of downtime; 0 = unlimited
     [M.potionsPerHour] = 1, -- potions per hour of downtime; 0 = unlimited
     [M.singleEffectPotions] = true, -- only brew single-effect stock potions
+    [M.minRepairSkill] = 30, -- minimum Armorer for downtime repair
+    [M.minAlchemySkill] = 30, -- minimum Alchemy for downtime brewing
 }
 
 -- Settings array for I.Settings.registerGroup (player.lua).
@@ -55,6 +59,22 @@ M.entries = {
         name = 'Single-Effect Potions Only',
         description = 'Limit downtime brewing to stock potions that carry exactly one effect.',
         default = M.defaults[M.singleEffectPotions],
+    },
+    {
+        key = M.minRepairSkill,
+        renderer = 'number',
+        name = 'Minimum Repair Skill',
+        description = 'Followers need at least this Armorer skill to do downtime repairs.',
+        default = M.defaults[M.minRepairSkill],
+        argument = { integer = true, min = 0 },
+    },
+    {
+        key = M.minAlchemySkill,
+        renderer = 'number',
+        name = 'Minimum Alchemy Skill',
+        description = 'Followers need at least this Alchemy skill to do downtime brewing.',
+        default = M.defaults[M.minAlchemySkill],
+        argument = { integer = true, min = 0 },
     },
 }
 

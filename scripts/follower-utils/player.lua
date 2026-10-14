@@ -21,6 +21,7 @@ local teach = require('scripts.follower-utils.teach')
 local levelup = require('scripts.follower-utils.levelup')
 local stats = require('scripts.follower-utils.stats')
 local downtime = require('scripts.follower-utils.downtime')
+local window = require('scripts.follower-utils.shared.window')
 local SETTINGS = require('scripts.follower-utils.shared.settings')
 
 -- Settings UI: page + group in the engine's settings menu. Registration must
@@ -119,5 +120,17 @@ return {
             end
         end,
 
+        -- Base game closes modes with Esc; toolkit windows are not modes, so
+        -- they would stay open (orphaned) when the mode stack empties. Close
+        -- our windows when the stack is empty to match base-game Esc behavior
+        -- (and to avoid orphaned windows when a conversation ends). Fires on
+        -- every mode change; newMode == nil means all modes are gone.
+        UiModeChanged = function(e)
+            if e and e.newMode == nil and window.available() then
+                stats.close()
+                teach.close()
+                levelup.close()
+            end
+        end,
     },
 }
