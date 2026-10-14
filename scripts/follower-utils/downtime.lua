@@ -76,10 +76,10 @@ end
 local function repairTools(actor)
     local tools = {}
     for _, item in ipairs(types.Actor.inventory(actor):getAll(types.Repair)) do
-        local rec = types.Repair.record(item.recordId)
-        local cond = item.itemData.condition or 0
-        if cond > 0 then
-            tools[#tools + 1] = { quality = rec and rec.quality or 1, uses = cond }
+        local data = repairApply.getItemData(item)
+        if data and data.condition and data.condition > 0 then
+            local rec = types.Repair.record(item.recordId)
+            tools[#tools + 1] = { quality = rec and rec.quality or 1, uses = data.condition }
         end
     end
     return tools
